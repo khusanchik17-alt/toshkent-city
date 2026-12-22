@@ -1,0 +1,21 @@
+{
+  "name": "toshkent-city",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "models": "node tools/optimize_city.mjs && node tools/extract_rig.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
+  }
+}
