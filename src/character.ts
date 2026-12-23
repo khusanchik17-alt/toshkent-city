@@ -58,6 +58,13 @@ export class Humanoid {
   private fall = 0;
   private rise = 0;
   private waving = 0;
+  // qo'lda boshqariladigan harakatlar: o'tirish, telefon, musht, engashish
+  private sitOn = false;
+  private phoneOn = false;
+  private sitW = 0;
+  private phoneW = 0;
+  private bendT = 0;
+  private punchT = 0;
   private look = 0;
   private lag = 0;
   private readonly q = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
@@ -105,6 +112,25 @@ export class Humanoid {
   wave(): void {
     this.waving = 2.2;
   }
+  /** O'tirish / turish holatini almashtiradi. */
+  setSit(on: boolean): void {
+    this.sitOn = on;
+  }
+  isSitting(): boolean {
+    return this.sitOn;
+  }
+  /** Telefonda gaplashish holati (NPC va o'yinchi uchun). */
+  setPhone(on: boolean): void {
+    this.phoneOn = on;
+  }
+  /** Musht zarbasini bajaradi (0.45 soniya). */
+  doPunch(): void {
+    if (this.punchT <= 0) this.punchT = 0.45;
+  }
+  /** Engashishni bajaradi (0.7 soniya). */
+  doBend(): void {
+    if (this.bendT <= 0) this.bendT = 0.7;
+  }
 
   /** Suyakni tanaga nisbatan o'q atrofida buradi (suyakning o'z o'qlaridan qat'i nazar). */
   private turn(name: string, axis: THREE.Vector3, angle: number): void {
@@ -142,8 +168,12 @@ export class Humanoid {
     ease('up', pose !== 'down' && this.rise > 0, 14);
     ease('scared', pose === 'scared', 10);
     ease('wave', this.waving > 0, 9);
+    this.sitW += ((this.sitOn ? 1 : 0) - this.sitW) * damp(8, d);
+    this.phoneW += ((this.phoneOn ? 1 : 0) - this.phoneW) * damp(6, d);
+    if (this.bendT > 0) this.bendT -= d;
+    if (this.punchT > 0) this.punchT -= d;
 
-    const special = Math.min(1, w.jump + w.land + w.down + w.up), k = special / Math.max(1e-6, w.jump + w.land + w.down + w.up), free = 1 - special;
+    const special = Math.min(1, w.jump + w.land + w.down + w.up), k = special / Math.max(1e-6, w.jump + w.land + w.down + w.up), free = (1 - special) * (1 - this.sitW * 0.92);
     const set = (n: Clip, weight: number, time: number) => { act[n].enabled = weight > 0.003; act[n].setEffectiveWeight(weight); act[n].time = time; };
     act.Idle.time = (act.Idle.time + d) % D('Idle');
     set('Idle', free * (1 - move), act.Idle.time);
@@ -165,6 +195,45 @@ export class Humanoid {
     if (w.wave) {
       this.turn('UpperArmR', FRONT, -2.1 * w.wave);
       this.turn('ForeArmR', FRONT, (-0.55 + Math.sin(this.waving * 11) * 0.42) * w.wave);
+    }
+    // ---- qo'lda boshqariladigan harakatlar (mixer ustiga qo'shimcha burilish) ----
+    if (this.sitW > 0.01) {
+      // dumba yer sari, oyoqlar oldinga va tovon pastga: o'tirgan holat
+      this.bones.Hips.position.y -= 0.55 * this.sitW;
+      for (const s of ['L', 'R'] as const) {
+        this.turn(`UpperLeg${s}`, RIGHT, -1.5 * this.sitW);
+        this.turn(`LowerLeg${s}`, RIGHT, 1.5 * this.sitW);
+      }
+      this.turn('Spine', RIGHT, 0.12 * this.sitW);
+      this.turn('UpperArmL', RIGHT, -0.4 * this.sitW);
+      this.turn('UpperArmR', RIGHT, -0.4 * this.sitW);
+      this.turn('ForeArmL', RIGHT, -0.7 * this.sitW);
+      this.turn('ForeArmR', RIGHT, -0.7 * this.sitW);
+    }
+    if (this.bendT > 0) {
+      const wB = Math.sin((1 - this.bendT / 0.7) * Math.PI); // pastga va qaytish
+      this.turn('Spine', RIGHT, 0.75 * wB);
+      this.turn('Chest', RIGHT, 0.45 * wB);
+      this.turn('Head', RIGHT, 0.35 * wB);
+      this.turn('UpperArmL', RIGHT, -0.25 * wB);
+      this.turn('UpperArmR', RIGHT, -0.25 * wB);
+      this.bones.Hips.position.y -= 0.12 * wB;
+    }
+    if (this.punchT > 0) {
+      const wP = Math.sin((1 - this.punchT / 0.45) * Math.PI); // tez cho'zilib qaytish
+      this.turn('UpperArmR', RIGHT, -1.55 * wP);
+      this.turn('ForeArmR', RIGHT, 0.15 * wP);
+      this.turn('UpperArmL', RIGHT, 0.35 * wP);
+      this.turn('Chest', UP, 0.25 * wP);
+      this.bones.Hips.position.y += 0.03 * wP;
+    }
+    if (this.phoneW > 0.01) {
+      // o'ng qo'l quloq yonida, bosh telefonga qaraydi
+      this.turn('UpperArmR', RIGHT, -0.85 * this.phoneW);
+      this.turn('ForeArmR', RIGHT, -1.25 * this.phoneW);
+      this.turn('UpperArmR', FRONT, 0.25 * this.phoneW);
+      this.turn('Head', RIGHT, 0.4 * this.phoneW);
+      this.turn('UpperArmL', RIGHT, -0.15 * this.phoneW);
     }
   }
 }

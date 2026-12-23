@@ -80,6 +80,9 @@ const grassTex = () => canvasTexture(256, (g) => {
 
 /** Tun darajasi (0..1): oyna chiroqlari, faralar va ko'cha chiroqlari shu qiymatga bog'liq. */
 export const night = { value: 0 };
+/** Shamol kuchi (0..1) va vaqt: daraxt tojlari shu parametrlar bilan tebranadi. */
+export const WIND = { value: 0.25 };
+export const WIND_TIME = { value: 0 };
 
 /** Oynalar: rom va panellar uv bo'yicha, tunda ayrimlarida chiroq yonadi. */
 function glassMaterial(): THREE.MeshStandardMaterial {

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { Environment } from './env';
+import { Environment, weatherLabel, Weather } from './env';
 import { Humanoid, HumanoidLook } from './character';
 import { loadCity } from './glbcity';
 import { Minimap, Speedometer } from './hud';
 import { addParked, bump, circles, createWorld, Pt, recycle, resume, scare, signalState, SimCar, step } from './sim';
-import { isTouchDevice, releaseTouch, setCanEnter, setSteerMode, setTouchMode, setupTouch, touch } from './touch';
-import { goFullscreen, Quality, QUALITY, savedMap, savedQuality, savedSteer, setupMapPicker, setupUI } from './ui';
+import { ActionBtn, isTouchDevice, releaseTouch, setCanEnter, setSteerMode, setTouchMode, setupTouch, touch } from './touch';
+import { goFullscreen, Quality, QUALITY, savedMap, savedQuality, savedSteer, savedWeather, setupMapPicker, setupUI } from './ui';
 import { angleDiff, clamp, Collider, damp, lerpAngle, mulberry32, Push, resolveCircle } from './util';
-import { CAR_SPECS, Fleet, KINDS, statsOf } from './vehicles';
+import { CAR_SPECS, Fleet, KINDS, KIND_NAMES, statsOf } from './vehicles';
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -20,6 +20,12 @@ const startBtn = startEl.querySelector('.btn') as HTMLElement;
 const locEl = $('loc');
 const speedEl = $('speed') as HTMLCanvasElement;
 const promptEl = $('prompt');
+const weatherEl = $('weather');
+const moneyEl = $('money');
+const starsEl = $('stars');
+let money = 24873;
+let stars = 0;
+let playerPhone = false;
 const mobile = isTouchDevice;
 if (mobile) $('how').textContent = 'Chapda joystick, o‘ngda tugmalar. Kamerani ekranning bo‘sh joyidan suring.';
 
@@ -104,7 +110,7 @@ const held = (...codes: string[]): boolean => codes.some((c) => keys.has(c));
 // ---- Mashinalar va piyodalar -------------------------------------------------
 const world = createWorld(data.net, rnd, CAR_SPECS, Q.nCars, Q.nWalk, { x: SX, z: SZ, r: Math.min(Q.cars, 260) });
 const spotsNear = [...data.parked].sort((a, b) => Math.hypot(a[0] - SX, a[1] - SZ) - Math.hypot(b[0] - SX, b[1] - SZ));
-const PARK_ORDER = ['sports', 'suv', 'sedan', 'hatchback', 'van', 'taxi'] as const;
+const PARK_ORDER = ['sports', 'suv', 'sedan', 'hatchback', 'van', 'taxi', 'byd', 'mercedes'] as const;
 spotsNear.slice(0, 18).forEach(([x, z, h], i) => {
   const spec = CAR_SPECS[KINDS.indexOf(PARK_ORDER[i % PARK_ORDER.length])];
   addParked(world, spec, x, z, h ? Math.PI / 2 : 0);
@@ -137,10 +143,23 @@ const hums = world.walkers.map((_, i) => {
   return hum;
 });
 const greeted = new Map<number, number>(); // piyoda -> oxirgi salom vaqti
+const phoneUntil = new Array<number>(world.walkers.length).fill(0); // piyoda telefonda gaplashgani qadar vaqt
 
 // Rasmdagi personaj: oq futbolka, qora shim, qisqa soch, terisi jigarrang
 const player = new Humanoid({ height: 1.85, build: 1.08, skin: 0x8a5a3c, hair: 0x0d0b0a, top: 0xf0f0ec, bottom: 0x1b1c21, boots: 0xf0f0ee });
 scene.add(player.root);
+
+/** O'yinchi harakati: salom, musht, engashish, telefon, o'tirish. */
+function doPlayerAction(a: ActionBtn): void {
+  if (!started || paused || mode !== 'foot') return;
+  switch (a) {
+    case 'wave': player.wave(); break;
+    case 'punch': player.doPunch(); break;
+    case 'bend': player.doBend(); break;
+    case 'phone': playerPhone = !playerPhone; player.setPhone(playerPhone); break;
+    case 'sit': player.setSit(!player.isSitting()); player.setPhone(false); playerPhone = false; break;
+  }
+}
 
 // ---- Kiritish ---------------------------------------------------------------
 function toggleCar(): void {
@@ -157,6 +176,11 @@ window.addEventListener('keydown', (e) => {
   if (!started || e.repeat) return;
   if (e.code === 'KeyE') toggleCar();
   if (e.code === 'Space' && mode === 'foot') jumpQueued = true;
+  if (e.code === 'KeyF') doPlayerAction('wave');
+  if (e.code === 'KeyG') doPlayerAction('punch');
+  if (e.code === 'KeyB') doPlayerAction('bend');
+  if (e.code === 'KeyT') doPlayerAction('phone');
+  if (e.code === 'KeyC') doPlayerAction('sit');
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -275,6 +299,8 @@ function exitCar(force = false): void {
 function hurt(amount: number): void {
   if (calm < 1) return;
   calm = 0;
+  stars = Math.min(5, stars + 1);
+  starsEl.textContent = '★'.repeat(stars) + '☆'.repeat(5 - stars);
   health -= amount;
   if (health > 0) return;
   // hushdan ketsa boshlang'ich joyda tiklanadi
@@ -295,6 +321,13 @@ function updateHealth(dt: number): void {
 
 // ---- Yangilash --------------------------------------------------------------
 function updateFoot(dt: number): void {
+  if (player.isSitting()) { // o'tirgan holatda joyidan qozmaydi, faqat turishi mumkin
+    hvx = hvz = vy = 0;
+    player.root.position.set(px, py, pz);
+    player.root.rotation.y = heading;
+    player.update(dt, 0);
+    return;
+  }
   // Kamera orqasidan qaraganda oldinga (fx, fz) va o'ngga (rx, rz) yo'nalishlar
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = -fz, rz = fx;
   const ix = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0) + touch.x;
@@ -514,6 +547,9 @@ function updateTrafficAndWalkers(dt: number): void {
       }
     }
     hum.setShadow(d < 45);
+    // dam olgan / svetoforda kutgan piyodalar telefonda gaplashadi
+    if ((p.state === 'idle' || p.state === 'wait') && world.time > phoneUntil[i]) phoneUntil[i] = world.time + 3 + rnd() * 4;
+    hum.setPhone(p.state === 'idle' || p.state === 'wait');
     hum.update(dt, p.v, p.state === 'down' ? (p.timer > 1.2 ? 'down' : 'none') : p.panic > 0 || p.state === 'react' ? 'scared' : 'none', lookAt, d > 60 ? 0.1 : d > 28 ? 0.045 : 0);
   });
 }
@@ -539,10 +575,15 @@ const setText = (el: HTMLElement, t: string) => { if (el.textContent !== t) el.t
 function updateHud(dt: number, x: number, z: number): void {
   const car = mode === 'car';
   if (car) speedo.draw(Math.abs(carSpeed) * 3.6, statsOf(carEntry!).max * 3.6, carSpeed < -0.3);
+  if (car && started && Math.abs(carSpeed) > 5) { // haydash — taksi/tashish daromadi
+    money += Math.abs(carSpeed) * dt * 0.6;
+    setText(moneyEl, `$${String(Math.floor(money)).padStart(8, '0')}`);
+  }
   hudTimer -= dt;
   if (hudTimer > 0) return;
   hudTimer = 1 / 20; // xarita sekundiga 20 marta yetarli
   setText(locEl, `${districtName(x, z)} · ${env.clock()}`);
+  setText(weatherEl, `${weatherLabel(env.weather)} · ${car ? KIND_NAMES[KINDS[carEntry!.kind]] : 'Piyoda'}`);
   const near = started && !car && !!nearestCar();
   setCanEnter(near);
   const prompt = !started || mobile ? (near ? 'O‘TIR — mashinaga o‘tirish' : '') : car ? '[E] Mashinadan tushish' : near ? '[E] Mashinaga o‘tirish' : '';
@@ -587,8 +628,11 @@ function applyQuality(q: Quality): void {
   applySize();
   city.update(px, pz, Q, true);
 }
+const initialWeather = savedWeather();
+env.setWeather(initialWeather);
 const ui = setupUI({
-  quality, map: mapId, onQuality: applyQuality, onSteer: setSteerMode,
+  quality, map: mapId, weather: initialWeather, onQuality: applyQuality, onSteer: setSteerMode,
+  onWeather: (w: Weather | 'auto') => env.setWeather(w),
   onPause: (p) => {
     paused = p;
     keys.clear();
@@ -597,7 +641,7 @@ const ui = setupUI({
   },
 });
 window.addEventListener('resize', applySize);
-setupTouch(canvas, savedSteer(), () => { if (started && !paused && mode === 'foot') jumpQueued = true; }, toggleCar);
+setupTouch(canvas, savedSteer(), () => { if (started && !paused && mode === 'foot') jumpQueued = true; }, toggleCar, (a) => doPlayerAction(a));
 
 // ---- Asosiy sikl ------------------------------------------------------------
 const clock = new THREE.Clock();

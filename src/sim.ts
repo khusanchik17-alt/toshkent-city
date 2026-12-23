@@ -36,7 +36,7 @@ export interface SimCar {
 export interface Walker {
   x: number; z: number; h: number; v: number; speed: number;
   a: number; b: number; pa: number; pb: number; crossing: boolean;
-  state: 'walk' | 'wait' | 'react' | 'down'; timer: number; panic: number;
+  state: 'walk' | 'wait' | 'react' | 'down' | 'idle'; timer: number; panic: number;
 }
 /** O'yinchi holati: piyoda yoki mashinada. */
 export interface Threat extends Pt { v: number; h: number; car: boolean }
@@ -233,6 +233,8 @@ function setLeg(w: World, p: Walker, a: number, b: number): void {
   p.state = p.crossing ? 'wait' : 'walk';
 }
 function choose(w: World, p: Walker): void {
+  // ba'zan trotuarda turib dam oladi (telefon, suhbat) — yo'lga chiqmaydi
+  if (p.panic <= 0 && w.rnd() < 0.14) { p.state = 'idle'; p.timer = 3 + w.rnd() * 5; p.v = 0; return; }
   const n = w.lines.length;
   const opts = DIRS.map(([x, z]) => [p.a + x, p.b + z])
     .filter(([a, b]) => a >= 0 && b >= 0 && a < n && b < n && !(a === p.pa && b === p.pb) && !(p.panic > 0 && (isRoad(w, a, p.a) || isRoad(w, b, p.b))));
@@ -283,7 +285,7 @@ export function bump(p: Walker, from: Pt, hard: boolean): void {
 export function scare(w: World, p: Walker, from: Pt, seconds = 3.5): void {
   if (p.state === 'down' || p.panic > 0) return;
   p.panic = seconds;
-  if (p.state === 'react') p.state = 'walk';
+  if (p.state === 'react' || p.state === 'idle') p.state = 'walk';
   if (p.state === 'wait') { const { pa, pb } = p; setLeg(w, p, pa, pb); choose(w, p); return; }
   if (p.crossing) return;
   const g = goal(w, p);
@@ -302,6 +304,11 @@ function updateWalker(w: World, p: Walker, dt: number): void {
   if (p.state === 'react' || p.state === 'down') {
     p.timer -= dt;
     if (p.timer <= 0) { const down = p.state === 'down'; p.state = 'walk'; if (down && pl) scare(w, p, pl); }
+    return;
+  }
+  if (p.state === 'idle') {
+    p.timer -= dt;
+    if (p.timer <= 0) choose(w, p);
     return;
   }
   if (p.state === 'wait') {

@@ -1,9 +1,20 @@
 // Kun va tun sikli: osmon gumbazi, quyosh, atrof-muhit aksi, tuman va ufqdagi tog'lar
+// Ob-havo: quyoshli, bulutli, yomg'irli, tumanli, shamolli + avtomatik almashinuv
 import * as THREE from 'three';
-import { night } from './materials';
+import { night, WIND, WIND_TIME } from './materials';
 import { clamp } from './util';
 
 const DAY_SECONDS = 480; // to'liq kun necha soniya davom etadi
+
+export type Weather = 'sunny' | 'cloudy' | 'rain' | 'fog' | 'wind';
+export const WEATHERS: { id: Weather; name: string; icon: string }[] = [
+  { id: 'sunny', name: 'Quyoshli', icon: '☀️' },
+  { id: 'cloudy', name: 'Bulutli', icon: '☁️' },
+  { id: 'rain', name: 'Yomg‘irli', icon: '🌧️' },
+  { id: 'fog', name: 'Tumanli', icon: '🌫️' },
+  { id: 'wind', name: 'Shamolli', icon: '💨' },
+];
+export const weatherLabel = (w: Weather): string => `${WEATHERS.find((x) => x.id === w)?.icon ?? ''} ${WEATHERS.find((x) => x.id === w)?.name ?? ''}`;
 
 type Pal = Record<'top' | 'mid' | 'hor' | 'hemi' | 'sun', THREE.Color>;
 const palette = (top: number, mid: number, hor: number, hemi: number, sun: number): Pal => ({
@@ -15,7 +26,7 @@ const DAY = palette(0x2f74c8, 0x7fb6e6, 0xcfe4f3, 0xf2f1ee, 0xfff0d8);
 
 const SKY_VERT = 'varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }';
 const SKY_FRAG = `
-varying vec3 vDir; uniform vec3 top, mid, hor, sunCol, sunDir; uniform float uNight, uTime;
+varying vec3 vDir; uniform vec3 top, mid, hor, sunCol, sunDir; uniform float uNight, uTime, uCloud, uGloom;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
@@ -29,8 +40,10 @@ void main(){
   if (y > 0.02) {
     vec2 p = d.xz / (y + 0.12) * 1.3 + uTime * 0.004;
     float cl = n(p) * 0.55 + n(p * 2.3) * 0.3 + n(p * 5.1) * 0.15;
-    cl = smoothstep(0.52, 0.82, cl) * smoothstep(0.02, 0.2, y);
-    c = mix(c, mix(hor * 1.08 + sunCol * 0.12, mid * 0.5, uNight), cl * 0.75);
+    cl = smoothstep(max(0.1, 0.52 - uCloud * 0.4), max(0.35, 0.82 - uCloud * 0.35), cl) * smoothstep(0.02, 0.2, y);
+    vec3 cloudCol = mix(hor * 1.08 + sunCol * 0.12, mid * 0.5, uNight);
+    cloudCol = mix(cloudCol, vec3(0.42, 0.46, 0.52), uGloom * (1.0 - uNight * 0.6));
+    c = mix(c, cloudCol, clamp(cl * (0.75 + uCloud * 0.35), 0.0, 1.0));
     vec2 g = floor(d.xz / (y + 0.4) * 130.0);
     c += step(0.9965, h(g)) * uNight * (1.0 - cl) * 0.8 * h(g + 3.0);
   }
@@ -41,13 +54,19 @@ void main(){
 
 export class Environment {
   time = 0.4; // 0..1, boshlanish: ertalab soat to'qqiz yarim
+  weather: Weather = 'sunny';
+  weatherAuto = true;
   readonly sun = new THREE.DirectionalLight(0xffffff, 3);
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x4a4a48, 1);
   private readonly fog = new THREE.Fog(0xffffff, 200, 1000);
+  private baseFar = 1000;
+  private weatherTimer = 75;
+  private readonly rain: Rain;
   private readonly dir = new THREE.Vector3();
   private readonly uniforms = {
     top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
     sunCol: { value: new THREE.Color() }, sunDir: { value: this.dir }, uNight: night, uTime: { value: 0 },
+    uCloud: { value: 0 }, uGloom: { value: 0 },
   };
   private readonly sky: THREE.Mesh;
   private readonly hills: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -73,6 +92,27 @@ export class Environment {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.06;
     scene.add(this.sky, this.hills, this.hemi, this.sun, this.sun.target);
+    this.rain = new Rain(scene);
+  }
+
+  /** Ob-havoni qo'lda o'zgartiradi (auto=false) yoki avtomatik siklga qaytaradi. */
+  setWeather(w: Weather | 'auto'): void {
+    if (w === 'auto') { this.weatherAuto = true; this.weatherTimer = 75; return; }
+    this.weatherAuto = false;
+    this.weather = w;
+    this.weatherTimer = 75;
+  }
+
+  /** Hozirgi ob-havo parametrlari: bulut, zulmat, shamol, tuman chegarasi. */
+  private weatherParams(): { cloud: number; gloom: number; wind: number; fogNear: number; fogFar: number; sunK: number } {
+    const far = this.baseFar;
+    switch (this.weather) {
+      case 'cloudy': return { cloud: 0.85, gloom: 0.55, wind: 0.5, fogNear: far * 0.28, fogFar: far * 0.85, sunK: 0.45 };
+      case 'rain': return { cloud: 1, gloom: 0.85, wind: 0.65, fogNear: far * 0.1, fogFar: far * 0.6, sunK: 0.22 };
+      case 'fog': return { cloud: 0.3, gloom: 0.45, wind: 0.3, fogNear: far * 0.02, fogFar: far * 0.32, sunK: 0.5 };
+      case 'wind': return { cloud: 0.35, gloom: 0.15, wind: 1, fogNear: far * 0.4, fogFar: far, sunK: 0.9 };
+      default: return { cloud: 0.12, gloom: 0, wind: 0.25, fogNear: far * 0.4, fogFar: far, sunK: 1 };
+    }
   }
 
   /** Soya xaritasi o'lchami va qamrovi. size=0 — soyasiz. */
@@ -89,6 +129,7 @@ export class Environment {
     s.camera.updateProjectionMatrix();
   }
   setFar(far: number): void {
+    this.baseFar = far;
     this.fog.near = far * 0.4;
     this.fog.far = far;
     this.sky.scale.setScalar(far * 0.9);
@@ -101,6 +142,24 @@ export class Environment {
   }
 
   update(dt: number, cam: THREE.Vector3, fx: number, fz: number): void {
+    if (this.weatherAuto) {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        const seq: Weather[] = ['sunny', 'cloudy', 'wind', 'cloudy', 'fog', 'sunny', 'rain'];
+        this.weather = seq[Math.floor(Math.random() * seq.length)];
+        this.weatherTimer = 60 + Math.random() * 45;
+      }
+    }
+    const wp = this.weatherParams();
+    const dampK = 1 - Math.exp(-1.2 * dt);
+    this.uniforms.uCloud.value += (wp.cloud - this.uniforms.uCloud.value) * dampK;
+    this.uniforms.uGloom.value += (wp.gloom - this.uniforms.uGloom.value) * dampK;
+    WIND.value += (wp.wind - WIND.value) * dampK;
+    WIND_TIME.value += dt * (1 + wp.wind * 1.6);
+    this.fog.near += (wp.fogNear - this.fog.near) * dampK;
+    this.fog.far += (wp.fogFar - this.fog.far) * dampK;
+    this.rain.setActive(this.weather === 'rain', WIND.value);
+    this.rain.update(dt, cam);
     this.time = (this.time + dt / DAY_SECONDS) % 1;
     const th = 2 * Math.PI * (this.time - 0.25), elev = Math.sin(th);
     const wd = clamp((elev - 0.02) / 0.3, 0, 1), wn = clamp(-elev / 0.2, 0, 1), ws = Math.max(0, 1 - wd - wn);
@@ -119,8 +178,8 @@ export class Environment {
     // kechasi quyosh o'rniga xira oy nuri tushadi
     const moon = elev < -0.03;
     this.sun.color.copy(u.sunCol.value);
-    this.sun.intensity = moon ? 0.9 * clamp((-elev - 0.03) * 8, 0, 1) : 3.4 * clamp((elev + 0.03) * 4, 0, 1);
-    this.hemi.intensity = 0.85 + 0.45 * wd + 0.35 * ws;
+    this.sun.intensity = moon ? 0.9 * clamp((-elev - 0.03) * 8, 0, 1) : 3.4 * clamp((elev + 0.03) * 4, 0, 1) * wp.sunK;
+    this.hemi.intensity = (0.85 + 0.45 * wd + 0.35 * ws) * (1 + wp.gloom * 0.45);
     this.scene.environmentIntensity = 0.3 + 0.12 * wd + 0.2 * ws;
 
     // soya kamerasi teksel qadami bilan suriladi — chekkalari "qaynamaydi"
@@ -136,6 +195,54 @@ export class Environment {
       this.scene.environment = this.envRT.texture;
       old?.dispose();
     }
+  }
+}
+
+/** Yomg'ir: kameraning atrofida doimiy yog'uvchi tomchilar (InstancedMesh). */
+class Rain {
+  private readonly mesh: THREE.InstancedMesh;
+  private readonly drops: Float32Array; // x, y, z — kamera nisbiy
+  private readonly dummy = new THREE.Object3D();
+  private active = false;
+  private wind = 0.3;
+  constructor(scene: THREE.Scene) {
+    const n = 700;
+    this.drops = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      this.drops[i * 3] = (Math.random() - 0.5) * 60;
+      this.drops[i * 3 + 1] = Math.random() * 25;
+      this.drops[i * 3 + 2] = (Math.random() - 0.5) * 60;
+    }
+    const geo = new THREE.BoxGeometry(0.02, 0.55, 0.02);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xaec6e8, transparent: true, opacity: 0.55, fog: false, depthWrite: false });
+    this.mesh = new THREE.InstancedMesh(geo, mat, n);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+  setActive(on: boolean, wind: number): void {
+    this.active = on;
+    this.wind = wind;
+    this.mesh.visible = on;
+  }
+  update(dt: number, cam: THREE.Vector3): void {
+    if (!this.active) return;
+    const fall = 17 + this.wind * 4, slant = this.wind * 0.35;
+    for (let i = 0; i < this.drops.length; i += 3) {
+      this.drops[i + 1] -= fall * dt;
+      this.drops[i] += slant * fall * 0.35 * dt;
+      if (this.drops[i + 1] < 0) {
+        this.drops[i + 1] = 24 + Math.random() * 3;
+        this.drops[i] = (Math.random() - 0.5) * 60;
+        this.drops[i + 2] = (Math.random() - 0.5) * 60;
+      }
+      this.dummy.position.set(cam.x + this.drops[i], this.drops[i + 1], cam.z + this.drops[i + 2]);
+      this.dummy.rotation.set(0, 0, -slant * 0.5);
+      this.dummy.updateMatrix();
+      this.mesh.setMatrixAt(i / 3, this.dummy.matrix);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
 

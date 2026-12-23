@@ -34,7 +34,8 @@ export function setCanEnter(on: boolean): void {
   root?.querySelector('#bAct')?.classList.toggle('ready', on);
 }
 
-export function setupTouch(canvas: HTMLElement, steer: SteerMode, onJump: () => void, onAction: () => void): void {
+export type ActionBtn = 'wave' | 'punch' | 'bend' | 'phone' | 'sit';
+export function setupTouch(canvas: HTMLElement, steer: SteerMode, onJump: () => void, onAction: () => void, onActBtn?: (a: ActionBtn) => void): void {
   if (!isTouchDevice) return;
   document.body.classList.add('touch');
   const el = (root = document.createElement('div'));
@@ -48,7 +49,12 @@ export function setupTouch(canvas: HTMLElement, steer: SteerMode, onJump: () => 
       <path d="M10 46h28l4-6h16l4 6h28v9H64l-8 10v26H44V65l-8-10H10z" fill="#14161acc" stroke="#fff9"/><path d="M46 3h8v9h-8z" fill="#ffb27a"/></svg></div>
     <div class="pad l car arrows"><button id="bL">◀</button><button id="bR">▶</button></div>
     <div class="pad r foot"><button id="bAct">${ICON.car}<small>O‘TIR</small></button><button id="bJump">SAKRA</button><button id="bRun" class="big">YUGUR</button></div>
-    <div class="pad r car"><button id="bOut">${ICON.exit}<small>TUSH</small></button><button id="bBrake">TORMOZ</button><button id="bGas" class="big">GAZ</button></div>`;
+    <div class="pad r car"><button id="bOut">${ICON.exit}<small>TUSH</small></button><button id="bBrake">TORMOZ</button><button id="bGas" class="big">GAZ</button></div>
+    <div class="pad act foot">
+      <button id="bWave">SALOM</button><button id="bPunch">MUSHT</button>
+      <button id="bBend">ENGASH</button><button id="bPhone">TELEFON</button>
+      <button id="bSit">O‘TIR</button>
+    </div>`;
   document.body.insertBefore(el, document.getElementById('start'));
   const q = (s: string) => el.querySelector(s) as HTMLElement;
 
@@ -83,6 +89,12 @@ export function setupTouch(canvas: HTMLElement, steer: SteerMode, onJump: () => 
   button('#bJump', (v) => v && onJump());
   button('#bAct', (v) => v && onAction());
   button('#bOut', (v) => v && onAction());
+  const actBtn = (s: string, a: ActionBtn) => button(s, (v) => v && onActBtn?.(a));
+  actBtn('#bWave', 'wave');
+  actBtn('#bPunch', 'punch');
+  actBtn('#bBend', 'bend');
+  actBtn('#bPhone', 'phone');
+  actBtn('#bSit', 'sit');
   const arrows = { l: false, r: false };
   const steerBy = (k: 'l' | 'r') => (v: boolean) => { arrows[k] = v; touch.steer = (arrows.r ? 1 : 0) - (arrows.l ? 1 : 0); };
   button('#bL', steerBy('l'));

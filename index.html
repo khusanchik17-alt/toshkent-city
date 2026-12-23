@@ -20,6 +20,11 @@
       #hp { position: absolute; left: calc(12px + var(--sl)); top: calc(14px + var(--st) + var(--map)); width: var(--map); height: 7px; border-radius: 4px; overflow: hidden; background: #0009; }
       #hp i { display: block; height: 100%; width: 100%; background: #4ade5b; }
       #loc { position: absolute; left: calc(12px + var(--sl)); top: calc(26px + var(--st) + var(--map)); font-size: 14px; }
+      #weather { position: absolute; left: calc(12px + var(--sl)); top: calc(46px + var(--st) + var(--map)); font-size: 13px; color: #cfe0ff; }
+      #rotate { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 12px; background: #0b1424f2; text-align: center; padding: 20px; font-size: 18px; }
+      #rotate .ic { font-size: 54px; animation: rot 1.6s ease-in-out infinite; }
+      @keyframes rot { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(90deg); } }
+      @media (orientation: portrait) and (pointer: coarse) { body.touch #rotate { display: flex; } }
       #money { position: absolute; top: calc(12px + var(--st)); right: calc(18px + var(--sr)); font-size: 26px; font-weight: bold; color: #7cfc7c; letter-spacing: 1px; }
       #stars { position: absolute; top: calc(44px + var(--st)); right: calc(18px + var(--sr)); font-size: 20px; color: #aaa; }
       #speed { position: absolute; right: calc(22px + var(--sr)); bottom: calc(20px + var(--sb)); width: 150px; height: 150px; }
@@ -59,6 +64,8 @@
       #wheel svg { display: block; width: 100%; height: 100%; pointer-events: none; }
       #touch #wheel.on { background: none; }
       .pad { position: fixed; bottom: calc(18px + var(--sb)); gap: 10px; }
+      .pad.act { display: grid; grid-template-columns: repeat(3, auto); justify-items: end; align-items: end; right: calc(18px + var(--sr)); bottom: calc(var(--b) * 2.75 + 34px + var(--sb)); }
+      .pad.act button { width: calc(var(--b) * 0.72); height: calc(var(--b) * 0.72); font-size: calc(var(--b) * 0.13); }
       .pad.l { display: flex; left: calc(18px + var(--sl)); }
       .pad.r { display: grid; grid-template-columns: auto auto; justify-items: end; align-items: end; right: calc(18px + var(--sr)); }
       .pad.r button:first-child { grid-column: 2; }
@@ -83,12 +90,14 @@
       <canvas id="minimap" width="240" height="240"></canvas>
       <div id="hp"><i></i></div>
       <div id="loc"></div>
+      <div id="weather"></div>
       <div id="money">$00024873</div>
       <div id="stars">☆☆☆☆☆</div>
       <canvas id="speed" width="220" height="220" hidden></canvas>
       <div id="prompt"></div>
       <div id="help">WASD — yurish · Shift — yugurish · Space — sakrash / qo‘l tormozi<br />
-        E — mashinaga o‘tirish/tushish · Sichqoncha — kamera · G‘ildirak — masofa · P — pauza</div>
+        E — mashinaga o‘tirish/tushish · F — salom · G — musht · B — engashish · T — telefon · C — o‘tirish<br />
+        Sichqoncha — kamera · G‘ildirak — masofa · P — pauza · Pauzada ob-havo tanlanadi</div>
     </div>
     <div id="start">
       <h1>TOSHKENT CITY</h1>
@@ -98,6 +107,7 @@
       <div class="btn">Yuklanmoqda…</div>
       <noscript><p class="err">O‘yin uchun JavaScript yoqilgan bo‘lishi kerak.</p></noscript>
     </div>
+    <div id="rotate"><span class="ic">📱</span><div>O‘yinning gorizontal rejimi!</div><div>Telefoningizni yoniga burib qo‘ying.</div></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

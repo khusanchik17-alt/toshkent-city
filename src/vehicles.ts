@@ -5,7 +5,13 @@ import { glowTexture, night } from './materials';
 import type { CarSpec, SimCar } from './sim';
 import { damp } from './util';
 
-export type Kind = 'sedan' | 'taxi' | 'sports' | 'suv' | 'van' | 'bus' | 'truck' | 'hatchback';
+export type Kind = 'sedan' | 'taxi' | 'sports' | 'suv' | 'van' | 'bus' | 'truck' | 'hatchback' | 'byd' | 'mercedes';
+/** Tur nomi (Toshkent ko‘chalarida uchraydigan modellarga mos). */
+export const KIND_NAMES: Record<Kind, string> = {
+  sedan: 'Chevrolet Cobalt', taxi: 'Gentra (taksi)', sports: 'BMW', suv: 'Chevrolet Tracker',
+  van: 'Damas', bus: 'Avtobus', truck: 'Yuk mashinasi', hatchback: 'Chevrolet Nexia',
+  byd: 'BYD', mercedes: 'Mercedes-Benz',
+};
 
 /** Sirt turi: shader shu qiymatga qarab bo'yoq, oyna yoki chiroq qiladi. */
 const enum Surf { Trim, Paint, Glass, Head, Tail }
@@ -35,6 +41,10 @@ const SHAPES: Record<Kind, Shape> = {
   hatchback: S(4.1, 1.76, 0.32, [-1.25, 1.27], 0.24, [[-2.02, 0.5], [-2.04, 0.9], [-1.96, 1.02], [0.75, 0.96], [1.6, 0.83], [1.96, 0.68], [2.04, 0.46]], [[-1.96, 1.0], [-1.45, 1.47], [0.15, 1.49], [0.98, 0.94]], [-0.55], 0.8, 40, 7.5, 8.5),
   bus: S(8.6, 2.36, 0.46, [-2.6, 2.75], 0.36, [[-4.28, 0.5], [-4.3, 1.22], [-4.28, 1.3], [4.22, 1.3], [4.3, 1.2], [4.3, 0.5]], [[-4.26, 1.29], [-4.2, 2.82], [4.05, 2.84], [4.22, 1.29]], [-2.9, -1.5, -0.1, 1.3, 2.7], 0.96, 28, 4, 6, [0x1f7a4d, 0x2563b0, 0xc8d0d4]),
   truck: S(7.4, 2.3, 0.48, [-2.2, 2.45], 0.5, [[-3.66, 0.66], [-3.66, 0.98], [1.5, 0.98], [1.6, 1.42], [3.5, 1.4], [3.66, 1.16], [3.68, 0.55]], [[1.62, 1.4], [1.72, 2.42], [2.95, 2.44], [3.52, 1.38]], [2.05], 0.92, 30, 4.5, 6, [0xb3262b, 0x2563b0, 0xe8e8ea, 0xd98a1f]),
+  // BYD: past, yopiq, keng tom oynali EV sedan
+  byd: S(4.9, 1.88, 0.34, [-1.45, 1.5], 0.2, [[-2.44, 0.48], [-2.42, 0.84], [-2.2, 0.94], [-1.4, 0.98], [1.1, 0.97], [2.1, 0.82], [2.42, 0.6], [2.45, 0.42]], [[-1.75, 0.97], [-1.05, 1.4], [0.45, 1.41], [1.35, 0.96]], [-0.3], 0.82, 52, 10, 11, [0xc0c6cc, 0x2b3a52, 0x8fa3b8, 0x111216, 0x4a6a8a]),
+  // Mercedes-Benz: uzun, nafis, katta panjarali sedan
+  mercedes: S(5.0, 1.9, 0.34, [-1.5, 1.55], 0.22, [[-2.48, 0.48], [-2.46, 0.88], [-2.26, 0.98], [-1.6, 1.0], [1.2, 0.99], [2.15, 0.84], [2.48, 0.62], [2.5, 0.42]], [[-1.85, 0.99], [-1.1, 1.44], [0.5, 1.44], [1.45, 0.98]], [-0.3], 0.82, 48, 9.5, 10, [0x101114, 0xf2f2f0, 0xc0c6cc, 0x1f3a6e, 0x6b1f2a]),
 };
 export const KINDS = Object.keys(SHAPES) as Kind[];
 export const CAR_SPECS: CarSpec[] = KINDS.map((k, kind) => ({ len: SHAPES[k].len, kind }));

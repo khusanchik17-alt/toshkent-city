@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import centerUrl from '../assets/game/center.glb?url';
 import tashkentUrl from '../assets/game/tashkent.glb?url';
-import { fadeNear, cityMaterials, glowTexture, LayerName, night, TILE } from './materials';
+import { fadeNear, cityMaterials, glowTexture, LayerName, night, TILE, WIND, WIND_TIME } from './materials';
 import { RoadNet, Signal, WALK_OFF } from './sim';
 import { Collider, ColliderGrid, mulberry32 } from './util';
 
@@ -236,10 +236,89 @@ export async function loadCity(id: MapId, scene: THREE.Scene, onProgress: (f: nu
   const tint = new Float32Array(T.length * 3), col = new THREE.Color();
   T.forEach((t, i) => col.setHex(t[6]).multiplyScalar(1.15 + rnd() * 0.3).toArray(tint, i * 3));
   const leaf = fadeNear(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  // shamol: toj baland qismidan kuchliroq tebranadi (instans fazasi — nuqtaviy)
+  const leafPrev = leaf.onBeforeCompile;
+  leaf.onBeforeCompile = (s, r) => {
+    leafPrev?.(s, r);
+    s.uniforms.uWind = WIND;
+    s.uniforms.uWindTime = WIND_TIME;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWind; uniform float uWindTime;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec3 ip = instanceMatrix[3].xyz;
+        float ph = ip.x * 0.31 + ip.z * 0.47;
+        float amp = uWind * 0.055 * clamp(position.y * 0.5 + 0.5, 0.15, 1.0);
+        transformed.x += sin(uWindTime * 1.9 + ph) * amp;
+        transformed.z += cos(uWindTime * 1.3 + ph * 1.7) * amp * 0.7;
+      #endif`);
+  };
   const bark = fadeNear(new THREE.MeshStandardMaterial({ color: 0x5a4330, roughness: 1 }));
   const crownHi = new NearSet(crownGeometry(6, 1), leaf, crownM, tint, scene, true);
   const crownLo = new NearSet(crownGeometry(1, 1), leaf, crownM, tint, scene, false);
-  const trunks = new NearSet(new THREE.CylinderGeometry(0.14, 0.22, 1, 7, 1, true).translate(0, 0.5, 0), bark, trunkM, null, scene, true);
+  // tana + 3 shox: shoxlar toj tomonga yoyilib chiqadi
+  const branch = (a: number, tilt: number) => new THREE.CylinderGeometry(0.05, 0.1, 1.15, 5).translate(0, 0.575, 0).rotateX(tilt).rotateY(a).translate(0, 0.72, 0);
+  const trunkGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.14, 0.22, 1, 7, 1, true).translate(0, 0.5, 0),
+    branch(0.5, 0.65), branch(2.6, 0.75), branch(4.7, 0.6),
+  ])!;
+  const trunks = new NearSet(trunkGeo, bark, trunkM, null, scene, true);
+
+  // ---- Ko'cha jihozlari: skameyka, axlat qutisi, gulxona va do'kon marqilari ----
+  const furn: NearSet[] = [];
+  {
+    const inWall = (x: number, z: number) => data.colliders.some((c) => c[5] && x > c[0] - 0.3 && x < c[1] + 0.3 && z > c[2] - 0.3 && z < c[3] + 0.3);
+    const nearRoad = (x: number, z: number) => net.c.some((c, i) => Math.abs(x - c) < net.hw[i] + 3 || Math.abs(z - c) < net.hw[i] + 3);
+    const spots: { x: number; z: number; rot: number; kind: number }[] = [];
+    const rndF = mulberry32(11);
+    for (const axis of ['x', 'z'] as const) for (let r = 0; r < net.c.length; r++) {
+      const hw = net.hw[r];
+      for (const s of [-1, 1]) {
+        const line = net.c[r] + s * (hw + 2.4);
+        for (let u = net.min + 8; u < net.max - 8; u += 12) {
+          const x = axis === 'x' ? u : line, z = axis === 'x' ? line : u;
+          if (nearRoad(x, z) || inWall(x, z)) continue;
+          const k = rndF();
+          spots.push({ x, z, rot: axis === 'x' ? 0 : Math.PI / 2, kind: k < 0.4 ? 0 : k < 0.75 ? 1 : 2 });
+        }
+      }
+    }
+    const bench = mergeGeometries([
+      box(1.8, 0.08, 0.5, 0, 0.45, 0), box(1.8, 0.5, 0.07, 0, 0.85, -0.24).rotateX(-0.18),
+      box(0.07, 0.45, 0.44, -0.8, 0.22, 0), box(0.07, 0.45, 0.44, 0.8, 0.22, 0),
+    ])!;
+    const binGeo = new THREE.CylinderGeometry(0.26, 0.22, 0.75, 10).translate(0, 0.37, 0);
+    const planter = mergeGeometries([box(0.7, 0.45, 0.7, 0, 0.22, 0), new THREE.IcosahedronGeometry(0.34, 1).translate(0, 0.68, 0)])!;
+    const wood = fadeNear(new THREE.MeshStandardMaterial({ color: 0x7a5a38, roughness: 0.9 }));
+    const binMat = fadeNear(new THREE.MeshStandardMaterial({ color: 0x2f5d3a, roughness: 0.5, metalness: 0.4 }));
+    const leafMat = fadeNear(new THREE.MeshStandardMaterial({ color: 0x3d7a35, roughness: 1 }));
+    for (const [kind, geo, mat] of [[0, bench, wood], [1, binGeo, binMat], [2, planter, leafMat]] as const) {
+      const list = spots.filter((p) => p.kind === kind);
+      if (list.length) furn.push(new NearSet(geo, mat, matrices(list.length, (i, o) => { o.position.set(list[i].x, walkY, list[i].z); o.rotation.y = list[i].rot; }), null, scene, true));
+    }
+    // do'kon marqilari: yo'lga qaragan bino yuzasida egilgan lenta
+    const awn: { x: number; z: number; len: number; rot: number; col: number }[] = [];
+    const awnCols = [0xb3262b, 0x2f7d4f, 0x24508f, 0xc9962a, 0x6d3a80];
+    for (const c of data.colliders) {
+      if (!c[5] || c[4] < 3.2 || c[1] - c[0] < 4 || c[3] - c[2] < 4 || awn.length > 380) continue;
+      const sides: { d: number; x: number; z: number; len: number; rot: number }[] = [];
+      for (let i = 0; i < net.c.length; i++) {
+        const t = net.c[i] + net.hw[i] + 1.6; // trotuar chizig'i
+        if (Math.abs(c[0] - t) < 2.4) sides.push({ d: Math.abs(c[0] - t), x: c[0] - 0.55, z: (c[2] + c[3]) / 2, len: c[3] - c[2], rot: Math.PI / 2 });
+        if (Math.abs(c[1] - t) < 2.4) sides.push({ d: Math.abs(c[1] - t), x: c[1] + 0.55, z: (c[2] + c[3]) / 2, len: c[3] - c[2], rot: Math.PI / 2 });
+        if (Math.abs(c[2] - t) < 2.4) sides.push({ d: Math.abs(c[2] - t), x: (c[0] + c[1]) / 2, z: c[2] - 0.55, len: c[1] - c[0], rot: 0 });
+        if (Math.abs(c[3] - t) < 2.4) sides.push({ d: Math.abs(c[3] - t), x: (c[0] + c[1]) / 2, z: c[3] + 0.55, len: c[1] - c[0], rot: 0 });
+      }
+      sides.sort((a, b) => a.d - b.d);
+      if (sides.length && sides[0].len > 5) awn.push({ ...sides[0], col: awnCols[awn.length % awnCols.length] });
+    }
+    if (awn.length) {
+      const tintA = new Float32Array(awn.length * 3), cc = new THREE.Color();
+      awn.forEach((a, i) => cc.setHex(a.col).toArray(tintA, i * 3));
+      const awnGeo = box(1.1, 0.08, 1, 0, 0, 0).rotateX(0.5).translate(0, 2.75, 0.5);
+      furn.push(new NearSet(awnGeo, fadeNear(new THREE.MeshStandardMaterial({ roughness: 0.85 })), matrices(awn.length, (i, o) => { o.position.set(awn[i].x, 0, awn[i].z); o.rotation.y = awn[i].rot; o.scale.set(1, 1, awn[i].len); }), tintA, scene, false));
+    }
+  }
 
   // ---- Ko'cha chiroqlari ----
   const lampM = matrices(data.lamps.length, (i, o) => { const [x, z, dx, dz] = data.lamps[i]; o.position.set(x, walkY, z); o.rotation.y = Math.atan2(dx, dz); });
@@ -331,6 +410,7 @@ export async function loadCity(id: MapId, scene: THREE.Scene, onProgress: (f: nu
     crownHi.update(x, z, 0, v.lod);
     crownLo.update(x, z, v.lod, v.props * 2);
     trunks.update(x, z, 0, v.props);
+    for (const f of furn) f.update(x, z, 0, v.props * 1.3);
     lampPoles.update(x, z, 0, v.props);
     lampHeads.update(x, z, 0, v.props * 1.5);
     lampGlow.update(x, z, 0, v.props);
