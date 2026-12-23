@@ -25,6 +25,14 @@
       #rotate .ic { font-size: 54px; animation: rot 1.6s ease-in-out infinite; }
       @keyframes rot { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(90deg); } }
       @media (orientation: portrait) and (pointer: coarse) { body.touch #rotate { display: flex; } }
+      body.in-iframe #rotate { display: none !important; } /* preview iframe'da portret rejimda ham o'ynash mumkin */
+      /* portret ekranda tugmalar kichikroq va bir-biriga chiqmasligi uchun */
+      @media (orientation: portrait) and (pointer: coarse) {
+        body.touch #stick { width: calc(var(--b) * 1.7); height: calc(var(--b) * 1.7); }
+        .pad.act { grid-template-columns: repeat(3, auto); bottom: calc(var(--b) * 2.5 + 26px + var(--sb)); }
+        .pad.act button { width: calc(var(--b) * 0.66); height: calc(var(--b) * 0.66); font-size: calc(var(--b) * 0.12); }
+        body.touch #prompt { top: calc(120px + var(--st)); }
+      }
       #money { position: absolute; top: calc(12px + var(--st)); right: calc(18px + var(--sr)); font-size: 26px; font-weight: bold; color: #7cfc7c; letter-spacing: 1px; }
       #stars { position: absolute; top: calc(44px + var(--st)); right: calc(18px + var(--sr)); font-size: 20px; color: #aaa; }
       #speed { position: absolute; right: calc(22px + var(--sr)); bottom: calc(20px + var(--sb)); width: 150px; height: 150px; }

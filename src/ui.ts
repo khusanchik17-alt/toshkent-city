@@ -38,7 +38,11 @@ export function savedWeather(): Weather | 'auto' {
   return w === 'auto' || WEATHERS.some((x) => x.id === w) ? (w as Weather | 'auto') : 'auto';
 }
 
+/** IFrame (masalan, Arena preview) ichidami: unda orientation.lock ishlamaydi va ekran burilib qoladi. */
+export const inIframe = (() => { try { return window.top !== window.self; } catch { return true; } })();
+
 export async function goFullscreen(on = true): Promise<void> {
+  if (inIframe) return; // iframe'da to'liq ekran / yo'nalish qulfi o'yinni burib yuboradi — oddiy oynada o'ynash qulayroq
   try {
     if (!on) return void (await document.exitFullscreen());
     if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });

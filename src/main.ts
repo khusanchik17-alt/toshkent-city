@@ -5,7 +5,7 @@ import { loadCity } from './glbcity';
 import { Minimap, Speedometer } from './hud';
 import { addParked, bump, circles, createWorld, Pt, recycle, resume, scare, signalState, SimCar, step } from './sim';
 import { ActionBtn, isTouchDevice, releaseTouch, setCanEnter, setSteerMode, setTouchMode, setupTouch, touch } from './touch';
-import { goFullscreen, Quality, QUALITY, savedMap, savedQuality, savedSteer, savedWeather, setupMapPicker, setupUI } from './ui';
+import { goFullscreen, inIframe, Quality, QUALITY, savedMap, savedQuality, savedSteer, savedWeather, setupMapPicker, setupUI } from './ui';
 import { angleDiff, clamp, Collider, damp, lerpAngle, mulberry32, Push, resolveCircle } from './util';
 import { CAR_SPECS, Fleet, KINDS, KIND_NAMES, statsOf } from './vehicles';
 
@@ -27,6 +27,7 @@ let money = 24873;
 let stars = 0;
 let playerPhone = false;
 const mobile = isTouchDevice;
+if (inIframe) document.body.classList.add('in-iframe'); // preview'da portret rejimda ham o'ynash mumkin
 if (mobile) $('how').textContent = 'Chapda joystick, o‘ngda tugmalar. Kamerani ekranning bo‘sh joyidan suring.';
 
 /** Qora ekran o'rniga tushunarli xabar va qayta urinish. */
@@ -208,11 +209,18 @@ window.addEventListener('mousemove', (e) => {
 });
 canvas.addEventListener('wheel', (e) => { dist = clamp(dist + e.deltaY * 0.006, 2.6, 14); }, { passive: true });
 
+/** KAMERA tugmasi: kamera masofasi qadamlari bo'yicha almashinadi. */
+function cycleCamera(): void {
+  if (!started || paused) return;
+  const steps = [4.2, 6.5, 9.5, 12.5];
+  dist = steps.find((d) => d > dist + 0.3) ?? steps[0];
+  userCamTimer = 1.2;
+}
 startEl.addEventListener('click', () => {
   if (!ready) return;
   started = true;
   startEl.style.display = 'none';
-  if (mobile) void goFullscreen();
+  if (mobile && !inIframe) void goFullscreen();
   else lockPointer();
 });
 
@@ -641,7 +649,7 @@ const ui = setupUI({
   },
 });
 window.addEventListener('resize', applySize);
-setupTouch(canvas, savedSteer(), () => { if (started && !paused && mode === 'foot') jumpQueued = true; }, toggleCar, (a) => doPlayerAction(a));
+setupTouch(canvas, savedSteer(), () => { if (started && !paused && mode === 'foot') jumpQueued = true; }, toggleCar, (a) => doPlayerAction(a), cycleCamera);
 
 // ---- Asosiy sikl ------------------------------------------------------------
 const clock = new THREE.Clock();
