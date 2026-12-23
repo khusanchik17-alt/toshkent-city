@@ -8,7 +8,7 @@ import { clamp } from './util';
 export type HairStyle = 'short' | 'long' | 'bun' | 'cap' | 'scarf';
 export type Legs = 'pants' | 'shorts' | 'skirt';
 export const enum Part { Skin, Top, Bottom, Shoes, Hair, Dark, White, Cloth, Pack, Lips, Sole }
-export interface Shape { woman: boolean; hair: HairStyle; sleeves: 'long' | 'short'; legs: Legs; backpack: boolean }
+export interface Shape { woman: boolean; hair: HairStyle; sleeves: 'long' | 'short'; legs: Legs; backpack: boolean; phone: boolean }
 
 export const BONES = rig.bones;
 const id = (n: string) => BONES.findIndex((b) => b.name === n);
@@ -61,7 +61,13 @@ function loft(part: Part, rings: Ring[], seg: number, caps = true): THREE.Buffer
     }
   });
   if (caps) for (const k of [0, R - 1]) {
-    const c = pos.length / 3, o = k * seg;
+    let o = k * seg;
+    if (part === Part.Top || part === Part.Bottom) { // kiyim cheti keskin: normal yumshatilmaydi
+      const at = pos.length / 3;
+      for (let s = 0; s < seg; s++) { pos.push(...pos.slice((o + s) * 3, (o + s) * 3 + 3)); w.push(rings[k].w); }
+      o = at;
+    }
+    const c = pos.length / 3;
     pos.push(rings[k].c.x, rings[k].c.y, rings[k].c.z);
     w.push(rings[k].w);
     for (let s = 0; s < seg; s++) k ? idx.push(o + s, c, o + ((s + 1) % seg)) : idx.push(o + s, o + ((s + 1) % seg), c);
@@ -89,8 +95,8 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
 
   // ko'ylak
   out.push(loft(Part.Top, W
-    ? [ring(0.93, 0.166, 0.125, -0.003), ring(1.02, 0.146, 0.106), ring(1.1, 0.127, 0.093), ring(1.18, 0.134, 0.098, 0.004), ring(1.27, 0.152, 0.125, 0.018), ring(1.33, 0.158, 0.118, 0.012), ring(1.39, 0.158, 0.092), ring(1.435, 0.13, 0.076, -0.004), ring(1.465, 0.082, 0.062, -0.004), ring(1.48, 0.052, 0.05)]
-    : [ring(0.915, 0.171, 0.124), ring(1.0, 0.163, 0.115), ring(1.1, 0.156, 0.11, 0.003), ring(1.2, 0.168, 0.118, 0.006), ring(1.3, 0.185, 0.128, 0.008), ring(1.37, 0.187, 0.115, 0.002), ring(1.42, 0.168, 0.094, -0.003), ring(1.455, 0.112, 0.074, -0.005), ring(1.48, 0.062, 0.058)], 16));
+    ? [s.legs === 'skirt' ? ring(0.95, 0.146, 0.108) : ring(0.93, 0.166, 0.125, -0.003), ring(1.02, 0.146, 0.106), ring(1.1, 0.127, 0.093), ring(1.18, 0.134, 0.098, 0.004), ring(1.27, 0.152, 0.125, 0.018), ring(1.33, 0.158, 0.118, 0.012), ring(1.39, 0.158, 0.092), ring(1.435, 0.13, 0.076, -0.004), ring(1.465, 0.082, 0.062, -0.004), ring(1.48, 0.052, 0.05)]
+    : [ring(0.915, 0.171, 0.124), ring(1.0, 0.163, 0.115), ring(1.1, 0.156, 0.11, 0.003), ring(1.2, 0.168, 0.118, 0.006), ring(1.3, 0.185, 0.128, 0.008), ring(1.37, 0.19, 0.115, 0.002), ring(1.415, 0.183, 0.096, -0.003), ring(1.448, 0.148, 0.08, -0.006), ring(1.47, 0.1, 0.068, -0.006), ring(1.492, 0.062, 0.06)], 16));
   // bel (shim yoki yubka tepasi)
   const hips: Weight = [['Hips', 1]];
   out.push(loft(Part.Bottom, [ring(0.84, 0.1, 0.085, 0, hips), ring(0.88, 0.152, 0.106, -0.004, hips), ring(0.95, W ? 0.146 : 0.15, 0.1, -0.002, hips), ring(1.0, 0.12, 0.085, 0, hips)], 14));
@@ -103,8 +109,8 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
   out.push(rigid(Part.Skin, 'Head', ball(0, 1.645, 0.093, 0.0105, 0.022, 0.017, 6, 5).rotateX(0)));
   for (const x of [-1, 1]) {
     out.push(rigid(Part.Skin, 'Head', ball(x * 0.076 * (W ? 0.95 : 1), 1.65, -0.006, 0.01, 0.024, 0.015, 6, 5)));
-    out.push(rigid(Part.White, 'Head', ball(x * 0.029, 1.672, 0.0835, 0.0135, 0.0085, 0.009, 8, 5)));
-    out.push(rigid(Part.Dark, 'Head', ball(x * 0.029, 1.672, 0.0915, 0.0062, 0.0075, 0.0035, 6, 4)));
+    out.push(rigid(Part.White, 'Head', ball(x * 0.029, 1.672, 0.0835, 0.013, 0.0068, 0.009, 8, 5)));
+    out.push(rigid(Part.Dark, 'Head', ball(x * 0.029, 1.672, 0.0915, 0.006, 0.0064, 0.0035, 6, 4)));
     out.push(rigid(Part.Hair, 'Head', new THREE.BoxGeometry(0.03, 0.0055, 0.01).rotateZ(-x * 0.09).rotateY(x * 0.28).translate(x * 0.031, 1.692, 0.0885)));
   }
   out.push(rigid(Part.Lips, 'Head', ball(0, 1.602, 0.0825, 0.02, 0.0055, 0.008, 8, 4)));
@@ -112,12 +118,12 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
   // soch / bosh kiyim
   const shell = (part: Part, rx: number, ry: number, rz: number, tilt: number, t1: number, y = 1.682, z = -0.008) => rigid(part, 'Head', ball(0, 0, 0, rx, ry, rz, 16, 8, t1).rotateX(tilt).translate(0, y, z));
   const hw = W ? 0.95 : 1;
-  if (s.hair === 'short') out.push(shell(Part.Hair, 0.082, 0.106, 0.101, -0.5, 1.62));
+  if (s.hair === 'short') out.push(shell(Part.Hair, 0.085, 0.108, 0.109, -0.5, 1.62, 1.682, -0.006));
   if (s.hair === 'long') {
-    out.push(shell(Part.Hair, 0.085 * hw, 0.11, 0.105, -0.5, 1.7));
+    out.push(shell(Part.Hair, 0.09 * hw, 0.113, 0.114, -0.52, 1.66, 1.682, -0.006));
     out.push(rigid(Part.Hair, 'Head', new THREE.CylinderGeometry(0.083, 0.1, 0.26, 14, 3, true, Math.PI * 0.5, Math.PI).scale(1, 1, 0.95).translate(0, 1.56, -0.012)));
   }
-  if (s.hair === 'bun') { out.push(shell(Part.Hair, 0.083 * hw, 0.107, 0.102, -0.55, 1.68)); out.push(rigid(Part.Hair, 'Head', ball(0, 1.745, -0.105, 0.042, 0.04, 0.036))); }
+  if (s.hair === 'bun') { out.push(shell(Part.Hair, 0.088 * hw, 0.11, 0.111, -0.55, 1.66, 1.682, -0.006)); out.push(rigid(Part.Hair, 'Head', ball(0, 1.745, -0.105, 0.042, 0.04, 0.036))); }
   if (s.hair === 'cap') {
     out.push(shell(Part.Hair, 0.0795, 0.1, 0.098, -0.62, 1.6));
     out.push(shell(Part.Cloth, 0.086, 0.092, 0.107, -0.12, Math.PI / 2, 1.704));
@@ -136,7 +142,7 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
     const at = (t: number) => (t <= 1 ? a.clone().lerp(e, t) : e.clone().lerp(h, t - 1));
     const wt = (t: number): Weight => (t < 0.3 ? mixW('Chest', `UpperArm${L}`, 0.45 + t * 2.2) : t < 1.5 ? mixW(`UpperArm${L}`, `ForeArm${L}`, (t - 0.8) / 0.4) : mixW(`ForeArm${L}`, `Hand${L}`, (t - 1.9) / 0.2));
     const arm = (t: number, r: number, f = 1): Ring => ({ c: at(t), rx: r * th, rz: r * th * f, w: wt(t) });
-    const cap: Ring = { c: a.clone().add(V(-sx * 0.05, 0.022, 0)), rx: 0.03 * th, rz: 0.04 * th, w: [['Chest', 0.6], [`UpperArm${L}`, 0.4]] };
+    const cap: Ring = { c: a.clone().add(V(-sx * 0.055, 0.004, 0)), rx: 0.036 * th, rz: 0.044 * th, w: [['Chest', 0.6], [`UpperArm${L}`, 0.4]] };
     const long = s.sleeves === 'long';
     out.push(loft(Part.Top, long
       ? [cap, arm(0.05, 0.052, 1.05), arm(0.35, 0.053), arm(0.75, 0.047), arm(1, 0.044), arm(1.3, 0.043), arm(1.7, 0.036), arm(1.93, 0.033)]
@@ -163,11 +169,15 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
   }
 
   if (s.legs === 'skirt') { // etak oyoqlar bilan birga suriladi
-    const g = new THREE.CylinderGeometry(0.15, 0.23, 0.48, 20, 5, true).scale(1, 1, 0.78).translate(0, 0.76, -0.002), p = g.getAttribute('position');
+    const g = new THREE.CylinderGeometry(0.156, 0.225, 0.48, 24, 6, true).scale(1, 1, 0.84).translate(0, 0.76, -0.002), p = g.getAttribute('position');
     out.push(finish(g, Part.Bottom, Array.from({ length: p.count }, (_, i): Weight => {
-      const t = clamp((0.9 - p.getY(i)) / 0.42, 0, 1) * 0.66, side = clamp(p.getX(i) / 0.26 + 0.5, 0, 1);
+      const t = clamp((0.93 - p.getY(i)) / 0.3, 0, 1) * 0.9, side = clamp(p.getX(i) / 0.2 + 0.5, 0, 1);
       return [['Hips', 1 - t], ['UpperLegL', t * side], ['UpperLegR', t * (1 - side)]];
     })));
+  }
+  if (s.phone) {
+    const h = REST.get('HandR')!, e = REST.get('ForeArmR')!, down = h.clone().sub(e).normalize();
+    out.push(rigid(Part.Dark, 'HandR', new THREE.BoxGeometry(0.009, 0.145, 0.07).translate(h.x + down.x * 0.09 - Math.sign(h.x) * 0.026, h.y + down.y * 0.09, h.z + 0.012)));
   }
   if (s.backpack) {
     out.push(rigid(Part.Pack, 'Chest', loft(Part.Pack, [ring(1.06, 0.115, 0.05, -0.165), ring(1.1, 0.135, 0.07, -0.17), ring(1.3, 0.13, 0.068, -0.165), ring(1.4, 0.1, 0.045, -0.15)], 12)));
@@ -178,12 +188,3 @@ export function personGeometry(s: Shape): THREE.BufferGeometry {
   cache.set(key, g);
   return g;
 }
-
-/** Animatsiyalar: barcha odamlar uchun umumiy. */
-export type Clip = keyof typeof rig.clips;
-export const CLIPS = Object.fromEntries(Object.entries(rig.clips).map(([name, c]) => {
-  const t = Array.from({ length: c.count }, (_, i) => (i / (c.count - 1)) * c.dur);
-  const tracks: THREE.KeyframeTrack[] = c.q.map((q, i) => new THREE.QuaternionKeyframeTrack(`${BONES[i].name}.quaternion`, t, q));
-  tracks.push(new THREE.VectorKeyframeTrack('Hips.position', t, c.hip));
-  return [name, new THREE.AnimationClip(name, c.dur, tracks)];
-})) as Record<Clip, THREE.AnimationClip>;

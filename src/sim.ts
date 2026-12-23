@@ -36,7 +36,8 @@ export interface SimCar {
 export interface Walker {
   x: number; z: number; h: number; v: number; speed: number;
   a: number; b: number; pa: number; pb: number; crossing: boolean;
-  state: 'walk' | 'wait' | 'react' | 'down'; timer: number; panic: number;
+  state: 'walk' | 'wait' | 'react' | 'down'; timer: number; panic: number; kx: number; kz: number;
+  fear?: boolean; // zarbadan keyin qochadi
 }
 /** O'yinchi holati: piyoda yoki mashinada. */
 export interface Threat extends Pt { v: number; h: number; car: boolean }
@@ -259,21 +260,21 @@ export function placeWalker(w: World, p: Walker, near?: { x: number; z: number; 
       if (d < near.r0 || d > near.r1) continue;
     }
     const [f, e] = w.rnd() < 0.5 ? [b, b + 1] : [b + 1, b];
-    Object.assign(p, flip ? { a: e, pa: f, b: a, pb: a } : { a, pa: a, b: e, pb: f }, { x, z, v: 0, crossing: false, state: 'walk', timer: 0, panic: 0 });
+    Object.assign(p, flip ? { a: e, pa: f, b: a, pb: a } : { a, pa: a, b: e, pb: f }, { x, z, v: 0, crossing: false, state: 'walk', timer: 0, panic: 0, kx: 0, kz: 0 });
     return true;
   }
   return false;
 }
 export function newWalker(w: World): Walker {
-  const p: Walker = { x: 0, z: 0, h: 0, v: 0, speed: 1.25 + w.rnd() * 0.6, a: 0, b: 0, pa: 0, pb: 0, crossing: false, state: 'walk', timer: 0, panic: 0 };
+  const p: Walker = { x: 0, z: 0, h: 0, v: 0, speed: 1.25 + w.rnd() * 0.6, a: 0, b: 0, pa: 0, pb: 0, crossing: false, state: 'walk', timer: 0, panic: 0, kx: 0, kz: 0 };
   while (!placeWalker(w, p));
   return p;
 }
 export function bump(p: Walker, from: Pt, hard: boolean): void {
   if (p.state === 'down' || (p.state === 'react' && !hard)) return;
   const dx = p.x - from.x, dz = p.z - from.z, d = Math.hypot(dx, dz) || 1;
-  const k = hard ? 1.2 : 0.35;
-  p.x += (dx / d) * k; p.z += (dz / d) * k;
+  const k = hard ? 6 : 2.2; // turtki tezligi: joyidan "sakramaydi", surilib boradi
+  p.kx = (dx / d) * k; p.kz = (dz / d) * k;
   p.h = Math.atan2(-dx, -dz);
   p.state = hard ? 'down' : 'react';
   p.timer = hard ? 3.5 : 1.3;
@@ -289,9 +290,23 @@ export function scare(w: World, p: Walker, from: Pt, seconds = 3.5): void {
   const g = goal(w, p);
   if ((g.x - p.x) * (from.x - p.x) + (g.z - p.z) * (from.z - p.z) > 0) [p.a, p.b, p.pa, p.pb] = [p.pa, p.pb, p.a, p.b];
 }
+/** Tezlik va yo'nalish asta o'zgaradi: odam birdan to'xtamaydi va joyida "burilib qolmaydi". */
+function move(p: Walker, want: number, h: number, dt: number): void {
+  const hurry = p.panic > 0, off = Math.atan2(Math.sin(h - p.h), Math.cos(h - p.h)), max = (hurry ? 7.5 : 4) * dt;
+  p.h += Math.max(-max, Math.min(max, off));
+  want *= Math.max(0, Math.cos(Math.min(Math.PI / 2, Math.abs(off) * 0.9))); // keskin burilishda sekinlaydi
+  p.v += Math.max((want ? -6 : -9) * dt, Math.min((hurry ? 9 : 2.6) * dt, want - p.v));
+  p.x += Math.sin(p.h) * p.v * dt;
+  p.z += Math.cos(p.h) * p.v * dt;
+}
 function updateWalker(w: World, p: Walker, dt: number): void {
-  p.v = 0;
   if (p.panic > 0) p.panic -= dt;
+  if (p.kx || p.kz) {
+    p.x += p.kx * dt; p.z += p.kz * dt;
+    const k = Math.exp(-5 * dt);
+    p.kx *= k; p.kz *= k;
+    if (Math.abs(p.kx) + Math.abs(p.kz) < 0.05) p.kx = p.kz = 0;
+  }
   const pl = w.player;
   const ox = pl ? p.x - pl.x : 99, oz = pl ? p.z - pl.z : 99, od = Math.hypot(ox, oz);
   // tez kelayotgan mashina yoki yugurib kelayotgan o'yinchidan qochadi
@@ -300,31 +315,36 @@ function updateWalker(w: World, p: Walker, dt: number): void {
     if (ahead > 0.8) scare(w, p, pl);
   }
   if (p.state === 'react' || p.state === 'down') {
+    p.v = 0;
     p.timer -= dt;
-    if (p.timer <= 0) { const down = p.state === 'down'; p.state = 'walk'; if (down && pl) scare(w, p, pl); }
+    if (p.timer <= 0) { const flee = p.state === 'down' || p.fear; p.state = 'walk'; p.fear = false; if (flee && pl) scare(w, p, pl, 6); }
     return;
   }
   if (p.state === 'wait') {
-    if (!mayCross(w, p)) return;
+    if (!mayCross(w, p)) return move(p, 0, p.h, dt);
     p.state = 'walk';
   }
   const g = goal(w, p);
+  let pace = p.panic > 0 ? 4.6 / p.speed : 1;
   // o'yinchi yaqinlashsa sekinlab, chetlab o'tadi
-  let pace = p.panic > 0 ? 4.2 / p.speed : 1;
   if (pl && !pl.car && od < 2.2 && od > 0.01 && p.panic <= 0) {
     pace = 0.55;
     p.x += (ox / od) * 0.7 * dt;
     p.z += (oz / od) * 0.7 * dt;
   }
   const dx = g.x - p.x, dz = g.z - p.z, d = Math.hypot(dx, dz);
-  if (d < 0.7) { choose(w, p); return; }
+  if (d < (p.panic > 0 ? 1 : 0.7)) { choose(w, p); return move(p, p.v, p.h, dt); }
   const nx = p.x + (dx / d) * 0.9, nz = p.z + (dz / d) * 0.9;
   // harakatlanayotgan mashina oldiga chiqmaydi
-  if (w.cars.some((c) => (c.v > 1 || c.ai === 'player') && Math.abs(c.x - nx) + Math.abs(c.z - nz) < 12 && circles(c).some((q) => Math.hypot(q.x - nx, q.z - nz) < 1.7))) return;
-  p.v = p.speed * pace;
-  p.x += (dx / d) * p.v * dt;
-  p.z += (dz / d) * p.v * dt;
-  p.h = Math.atan2(dx, dz);
+  const blocked = w.cars.some((c) => (c.v > 1 || c.ai === 'player') && Math.abs(c.x - nx) + Math.abs(c.z - nz) < 12 && circles(c).some((q) => Math.hypot(q.x - nx, q.z - nz) < 1.7));
+  move(p, blocked ? 0 : p.speed * pace, Math.atan2(dx, dz), dt);
+}
+/** Signal: yaqin atrofdagi, mashina oldidagi piyodalar chetga shoshiladi. */
+export function honk(w: World, at: Pt & { h: number }): void {
+  for (const p of w.walkers) {
+    const dx = p.x - at.x, dz = p.z - at.z, d = Math.hypot(dx, dz);
+    if (d < 5 || (d < 14 && (dx * Math.sin(at.h) + dz * Math.cos(at.h)) / d > 0.75)) scare(w, p, at, 1.8);
+  }
 }
 export function step(w: World, dt: number): void {
   w.time += dt;

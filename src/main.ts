@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { Environment } from './env';
-import { Humanoid, HumanoidLook } from './character';
+import { Humanoid, HumanoidLook, PUNCH_HIT, PUNCH_TIME } from './character';
 import { loadCity } from './glbcity';
 import { Minimap, Speedometer } from './hud';
-import { addParked, bump, circles, createWorld, Pt, recycle, resume, scare, signalState, SimCar, step } from './sim';
-import { isTouchDevice, releaseTouch, setCanEnter, setSteerMode, setTouchMode, setupTouch, touch } from './touch';
-import { goFullscreen, Quality, QUALITY, savedMap, savedQuality, savedSteer, setupMapPicker, setupUI } from './ui';
+import { fadeDist } from './materials';
+import { addParked, bump, circles, createWorld, honk, Pt, recycle, resume, scare, signalState, SimCar, step, Walker } from './sim';
+import { fit, onFit, view as screenView } from './screen';
+import { punchSound, setHorn } from './sound';
+import { isTouchDevice, releaseTouch, setActive, setCanEnter, setSteerMode, setTouchMode, setupTouch, touch } from './touch';
+import { goFullscreen, keep, Quality, QUALITY, savedMap, savedQuality, savedSteer, setupMapPicker, setupUI, stored } from './ui';
 import { angleDiff, clamp, Collider, damp, lerpAngle, mulberry32, Push, resolveCircle } from './util';
 import { CAR_SPECS, Fleet, KINDS, statsOf } from './vehicles';
 
@@ -59,7 +62,7 @@ const env = new Environment(scene, renderer);
 
 const mapId = savedMap();
 setupMapPicker(mapId);
-const city = await loadCity(mapId, scene, (f) => {
+const city = await loadCity(mapId, scene, quality !== 'low', (f) => {
   startBtn.textContent = `Yuklanmoqda… ${Math.round(f * 100)}%`;
   startBtn.style.setProperty('--p', `${Math.round(f * 100)}%`);
 }).catch((e) => fail('Shahar modeli yuklanmadi. Internet aloqasini tekshirib, qayta urining.', e));
@@ -92,9 +95,25 @@ let calm = 0; // oxirgi zarbadan beri o'tgan vaqt
 let paused = false;
 let started = false;
 
+// Yangi harakatlar
+let sitting = false;
+let crouching = false;
+let fallen = 0; // mashina urganda yerda yotish vaqti
+let punchLeft = 0; // zarba tugashigacha
+let hitIn = -1; // zarba nishonga yetishigacha (manfiy — zarba yo'q)
+let aimAt: Walker | null = null; // zarba nishoni
+let shake = 0;
+let lightsOn: boolean | null = null; // null — avtomatik (tunda yonadi)
+
+// Kamera: yaqin, uzoq, ko'z bilan (mashinada old tomondan)
+const FOOT_CAMS = [3.3, 5.4, 0], CAR_CAMS = [0, 2.6, -1]; // CAR_CAMS: mashina uzunligiga qo'shimcha, -1 — old kamera
+const CAM_NAMES = ['Kamera: yaqin', 'Kamera: uzoq', 'Kamera: ko‘z bilan'];
+let camMode = clamp(Number(stored('tc-cam') ?? 0) || 0, 0, 2);
+let zoom = 1; // g'ildirak bilan
 let yaw = SH + Math.PI; // kamera burchagi
-let pitch = 0.2;
-let dist = 5.2;
+let pitch = 0.14;
+let turnX = 0; // barmoq siljishining hali qo'llanmagan qismi: burilish silliq bo'ladi
+let turnY = 0;
 let userCamTimer = 0;
 let dragging = false;
 
@@ -129,6 +148,8 @@ const randomLook = (i: number): HumanoidLook => {
     sleeves: rnd() < 0.5 ? 'long' : 'short',
     legs: woman ? pick(['skirt', 'skirt', 'pants'] as const) : rnd() < 0.2 ? 'shorts' : 'pants',
     backpack: rnd() < 0.22 ? pick(SHIRTS) : undefined,
+    phone: rnd() < 0.18,
+    gait: { arms: 0.7 + rnd() * 0.6, lean: rnd() * 5 - 1 }, // har kim o'zicha yuradi
   };
 };
 const hums = world.walkers.map((_, i) => {
@@ -151,14 +172,76 @@ function toggleCar(): void {
     if (c) enterCar(c);
   }
 }
+const onFoot = (): boolean => started && !paused && mode === 'foot' && fallen <= 0;
+let noteTimer = 0;
+function note(text: string): void { // qisqa xabar
+  promptEl.textContent = text;
+  promptEl.style.opacity = '1';
+  noteTimer = 1.4;
+}
+const act = {
+  jump: () => {
+    if (!onFoot()) return;
+    if (sitting || crouching) stand();
+    else jumpQueued = true;
+  },
+  action: toggleCar,
+  sit: () => { if (onFoot() && grounded) { const on = !sitting; stand(); sitting = on; setActive('bSit', on); } },
+  crouch: () => { if (onFoot()) { const on = !crouching; stand(); crouching = on; setActive('bCrouch', on); } },
+  punch: () => {
+    if (!onFoot() || !grounded || player.seated || !player.punch()) return;
+    stand();
+    punchLeft = PUNCH_TIME;
+    hitIn = PUNCH_HIT;
+    // yaqindagi odamga o'zi buriladi: telefonda nishon olish oson
+    aimAt = null;
+    let best = 2.4;
+    const face = camMode === 2 ? yaw + Math.PI : heading;
+    for (const p of world.walkers) {
+      const d = Math.hypot(p.x - px, p.z - pz);
+      if (d < best && p.state !== 'down' && Math.abs(angleDiff(face, Math.atan2(p.x - px, p.z - pz))) < 1.3) { best = d; aimAt = p; }
+    }
+  },
+  wave: () => {
+    if (!onFoot()) return;
+    player.wave();
+    world.walkers.forEach((p, i) => { // yaqindagilar javob qaytaradi
+      if (Math.hypot(p.x - px, p.z - pz) < 8 && p.panic <= 0 && p.state !== 'down' && p.state !== 'react') hums[i].wave();
+    });
+  },
+  camera: () => {
+    if (!started || paused) return;
+    camMode = (camMode + 1) % 3;
+    zoom = 1;
+    keep('tc-cam', String(camMode));
+    note(mode === 'car' && camMode === 2 ? 'Kamera: old tomondan' : CAM_NAMES[camMode]);
+  },
+  lights: () => {
+    if (!started || paused || mode !== 'car') return;
+    lightsOn = !carLights();
+  },
+  horn: (on: boolean) => {
+    if (on && (!started || paused || mode !== 'car')) return;
+    setHorn(on, !!carEntry && carEntry.len > 6.5);
+    if (on && carEntry) honk(world, carEntry);
+  },
+};
+function stand(): void {
+  sitting = crouching = false;
+  setActive('bSit', false);
+  setActive('bCrouch', false);
+}
+const carLights = (): boolean => lightsOn ?? env.night > 0.3;
+const HOTKEYS: Record<string, () => void> = { KeyE: act.action, KeyF: act.punch, KeyC: act.crouch, KeyX: act.sit, KeyG: act.wave, KeyV: act.camera, KeyL: act.lights, KeyM: () => bigMap() };
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (!started || e.repeat) return;
-  if (e.code === 'KeyE') toggleCar();
-  if (e.code === 'Space' && mode === 'foot') jumpQueued = true;
+  HOTKEYS[e.code]?.();
+  if (e.code === 'Space') act.jump();
+  if (e.code === 'KeyH') act.horn(true);
 });
-window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyH') act.horn(false); });
 window.addEventListener('blur', () => keys.clear());
 
 /** Kursor qulfi ishlamasa ham sichqoncha tugmasini bosib aylantirish ishlaydi. */
@@ -170,24 +253,27 @@ function lockPointer(): void {
 }
 canvas.addEventListener('mousedown', () => {
   if (!started || mobile) return;
+  if (document.pointerLockElement === canvas) act.punch(); // kursor qulflangan bo'lsa chap tugma — musht
   dragging = true;
   lockPointer();
 });
 window.addEventListener('mouseup', () => (dragging = false));
 function look(dx: number, dy: number): void {
-  yaw -= dx;
-  pitch = clamp(pitch + dy, -0.3, 1.1);
+  if (!dx && !dy) return; // brauzer qimirlamagan kursor uchun ham xabar yuboradi
+  turnX -= dx;
+  turnY += dy;
   userCamTimer = 1.8;
 }
 window.addEventListener('mousemove', (e) => {
   if (started && !paused && (document.pointerLockElement === canvas || dragging)) look(e.movementX * 0.003, e.movementY * 0.002);
 });
-canvas.addEventListener('wheel', (e) => { dist = clamp(dist + e.deltaY * 0.006, 2.6, 14); }, { passive: true });
+canvas.addEventListener('wheel', (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.0012), 0.7, 2.6); }, { passive: true });
 
 startEl.addEventListener('click', () => {
   if (!ready) return;
   started = true;
   startEl.style.display = 'none';
+  document.body.classList.add('playing');
   if (mobile) void goFullscreen();
   else lockPointer();
 });
@@ -234,6 +320,10 @@ function nearestCar(): SimCar | null {
 }
 function enterCar(c: SimCar): void {
   c.ai = 'player';
+  stand();
+  lightsOn = null;
+  punchLeft = 0;
+  hitIn = -1;
   c.held = false;
   c.v = 0;
   carEntry = c;
@@ -252,6 +342,7 @@ function exitCar(force = false): void {
   if (!c || (!force && Math.abs(carSpeed) > 4)) return; // tez ketayotganda tushib bo'lmaydi
   c.ai = 'parked';
   c.v = 0;
+  act.horn(false);
   carEntry = null;
   mode = 'foot';
   // haydovchi eshigi (chap), band bo'lsa o'ng tomon, orqa yoki old
@@ -282,15 +373,42 @@ function hurt(amount: number): void {
   [px, pz, heading] = data.spawn;
   py = groundY(px, pz);
   yaw = heading + Math.PI;
-  hvx = hvz = vy = 0;
+  hvx = hvz = vy = fallen = 0;
+  stand();
   snapCamera();
   health = 100;
 }
 function updateHealth(dt: number): void {
   calm += dt;
   if (calm > 6) health = Math.min(100, health + 5 * dt);
-  if (mode === 'foot' && py < 1.2 && world.cars.some((c) => c.ai === 'drive' && c.v > 2 && Math.abs(c.x - px) < 7 && Math.abs(c.z - pz) < 7 && circles(c).some((q) => Math.hypot(q.x - px, q.z - pz) < CAR_R + 0.55))) hurt(25);
+  if (mode === 'foot' && py < 1.2 && calm >= 1 && fallen <= 0) {
+    const c = world.cars.find((c) => c.ai === 'drive' && c.v > 2 && Math.abs(c.x - px) < 7 && Math.abs(c.z - pz) < 7 && circles(c).some((q) => Math.hypot(q.x - px, q.z - pz) < CAR_R + 0.55));
+    if (c) { // mashina urdi: yiqiladi, keyin turadi
+      stand();
+      fallen = 1.5;
+      shake = 0.5;
+      heading = Math.atan2(c.x - px, c.z - pz);
+      hvx = Math.sin(c.h) * c.v * 0.5;
+      hvz = Math.cos(c.h) * c.v * 0.5;
+      hurt(25);
+    }
+  }
   ui.health(health);
+}
+
+// ---- Musht ------------------------------------------------------------------
+const aimAngle = (): number => (aimAt ? Math.atan2(aimAt.x - px, aimAt.z - pz) : camMode === 2 ? yaw + Math.PI : heading);
+/** Zarba tekkan lahza: odam gandiraklaydi yoki yiqiladi, atrofdagilar qochadi. */
+function landPunch(): void {
+  const h = aimAngle();
+  const p = world.walkers.find((o) => o.state !== 'down' && Math.hypot(o.x - px, o.z - pz) < 1.75 && Math.abs(angleDiff(h, Math.atan2(o.x - px, o.z - pz))) < 0.9);
+  punchSound(!!p);
+  if (!p) return;
+  const again = p.state === 'react' && !!p.fear; // ketma-ket ikkinchi zarba albatta yiqitadi
+  bump(p, { x: px, z: pz }, again || rnd() < 0.35);
+  p.fear = true;
+  shake = 0.35;
+  for (const o of world.walkers) if (o !== p && Math.hypot(o.x - px, o.z - pz) < 14) scare(world, o, { x: px, z: pz }, 5);
 }
 
 // ---- Yangilash --------------------------------------------------------------
@@ -301,21 +419,34 @@ function updateFoot(dt: number): void {
   const iz = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0) + touch.y;
   let dx = rx * ix + fx * iz;
   let dz = rz * ix + fz * iz;
-  const len = Math.hypot(dx, dz);
-  if (len > 0) { dx /= len; dz /= len; }
+  const len = Math.min(1, Math.hypot(dx, dz)), key = Math.hypot(touch.x, touch.y) < 0.1;
+  if (len > 0) { const l = Math.hypot(dx, dz); dx /= l; dz /= l; }
   // joystick chetigacha surilsa ham yuguradi; kichik surishda sekin yuradi
-  const sprint = held('ShiftLeft', 'ShiftRight') || touch.run || Math.hypot(touch.x, touch.y) > 0.98;
+  let sprint = held('ShiftLeft', 'ShiftRight') || touch.run || Math.hypot(touch.x, touch.y) > 0.98;
+  if (fallen > 0) fallen -= dt;
+  if (sitting && len > 0.35) stand(); // joystick surilsa o'rnidan turadi
+  if (crouching && (held('ShiftLeft', 'ShiftRight') || touch.run)) stand();
+  if (crouching) sprint = false;
   if (stagger > 0) stagger -= dt; // piyoda bilan to'qnashganda sekinlashadi
-  const target = (len > 0.12 ? (sprint ? 7 : 1.2 + 1.8 * Math.min(1, len)) : 0) * (stagger > 0 ? 0.35 : 1);
-  const k = damp(grounded ? (len > 0 ? 9 : 12) : 2.5, dt);
-  hvx += (dx * target - hvx) * k;
-  hvz += (dz * target - hvz) * k;
+  if (punchLeft > 0) punchLeft -= dt;
+  const walk = crouching ? 0.7 + 1 * len : key ? 1.9 : 0.8 + 2.4 * len ** 1.6, stuck = fallen > 0 || sitting || player.seated;
+  const target = (len > 0.12 && !stuck ? (sprint ? 6.4 : walk) : 0) * (stagger > 0 ? 0.35 : 1) * (punchLeft > 0 ? 0.25 : 1);
+  // tezlik vektori chegaralangan tezlanish bilan o'zgaradi: og'irlik seziladi, lekin boshqaruv tez javob beradi
+  const wx = dx * target - hvx, wz = dz * target - hvz, wl = Math.hypot(wx, wz);
+  const rate = (!grounded ? 5 : fallen > 0 ? 7 : target > Math.hypot(hvx, hvz) ? 11 : 16) * dt;
+  const f = wl > rate ? rate / wl : 1;
+  hvx += wx * f;
+  hvz += wz * f;
   px += hvx * dt;
   pz += hvz * dt;
-  const v = Math.hypot(hvx, hvz);
-  if (v > 0.3) heading = lerpAngle(heading, Math.atan2(hvx, hvz), damp(11, dt));
+  const v = Math.hypot(hvx, hvz), eyes = camMode === 2;
+  if (fallen > 0 || player.seated) { /* yiqilganda yo'nalish o'zgarmaydi */ }
+  else if (punchLeft > 0) heading = lerpAngle(heading, aimAngle(), damp(16, dt));
+  else if (eyes && v < 0.3) heading = lerpAngle(heading, yaw + Math.PI, damp(10, dt)); // ko'z kamerasida tana qarashga buriladi
+  else if (v > 0.3) heading = lerpAngle(heading, Math.atan2(hvx, hvz), damp(v > 3.5 ? 8 : 10, dt));
+  if (hitIn >= 0) { hitIn -= dt; if (hitIn < 0) landPunch(); }
 
-  if (jumpQueued && grounded) { vy = 6.2; grounded = false; }
+  if (jumpQueued && grounded && !stuck) { vy = 6.2; grounded = false; }
   jumpQueued = false;
 
   for (let n = 0; n < 2; n++) { // burchaklarda ikki marta
@@ -341,10 +472,10 @@ function updateFoot(dt: number): void {
 
   player.root.position.set(px, py, pz);
   player.root.rotation.y = heading;
-  player.update(dt, grounded ? v : v * 0.4, grounded ? 'none' : 'jump');
+  player.update(dt, grounded ? v : v * 0.4, fallen > 0 ? 'down' : sitting ? 'sit' : !grounded ? 'jump' : crouching ? 'crouch' : 'none');
 
   // kamera qo'yib yuborilsa, yurish yo'nalishiga asta buriladi (telefonda bir qo'l bilan o'ynash uchun)
-  if (mobile && userCamTimer <= 0 && v > 1) yaw += Math.sin(angleDiff(yaw, heading + Math.PI)) * damp(0.9, dt);
+  if (mobile && camMode !== 2 && userCamTimer <= 0 && v > 1) yaw += Math.sin(angleDiff(yaw, heading + Math.PI)) * damp(0.9, dt);
 }
 
 function updateCar(dt: number): void {
@@ -356,12 +487,13 @@ function updateCar(dt: number): void {
   if (throttle > 0) carSpeed += (carSpeed < 0 ? 20 : s.acc * (1 - Math.max(0, carSpeed) / s.max)) * dt;
   else if (throttle < 0) carSpeed += (carSpeed > 0.3 ? -20 : -5) * dt;
   else carSpeed -= carSpeed * 0.35 * dt + Math.sign(carSpeed) * Math.min(Math.abs(carSpeed), 0.8 * dt);
-  if (held('Space')) carSpeed -= Math.sign(carSpeed) * Math.min(Math.abs(carSpeed), 26 * dt);
+  const hand = held('Space') || touch.hand;
+  if (hand) carSpeed -= Math.sign(carSpeed) * Math.min(Math.abs(carSpeed), 26 * dt);
   carSpeed = clamp(carSpeed, -7, s.max);
 
   // velosiped modeli: burilish g'ildiraklar orasiga, katta tezlikda shina ushlashiga bog'liq
   const angle = steerNow * 0.6 * (1 - 0.72 * clamp(Math.abs(carSpeed) / 32, 0, 1));
-  const base = s.axles[1] - s.axles[0], lim = s.grip / Math.max(1, Math.abs(carSpeed));
+  const base = s.axles[1] - s.axles[0], lim = (s.grip * (hand ? 1.35 : 1)) / Math.max(1, Math.abs(carSpeed)); // qo'l tormozida orqa sirpanadi: keskinroq buriladi
   const rate = clamp((carSpeed / base) * Math.tan(angle), -lim, lim);
   carHeading -= rate * dt;
   carX += Math.sin(carHeading) * carSpeed * dt;
@@ -389,7 +521,7 @@ function updateCar(dt: number): void {
     carSpeed *= 1 - 0.75 * impact ** 2;
     if (impact < 0.35) carSpeed *= 1 - 0.8 * dt; // devorga ishqalanish
   }
-  Object.assign(c, { x: carX, z: carZ, h: carHeading, v: Math.abs(carSpeed), brake: throttle < 0 || held('Space') });
+  Object.assign(c, { x: carX, z: carZ, h: carHeading, v: Math.abs(carSpeed), brake: throttle < 0 || hand });
 
   const acc = clamp((carSpeed - before) / Math.max(dt, 0.001), -20, 12), side = rate * carSpeed;
   pose.pitch += (-acc * 0.0032 - pose.pitch) * damp(7, dt);
@@ -398,52 +530,102 @@ function updateCar(dt: number): void {
   player.root.position.set(carX, 0, carZ);
 }
 
-const focus = new THREE.Vector3(px, py + 1.55, pz);
+const focus = new THREE.Vector3(px, py + 1.5, pz), want = new THREE.Vector3(), eye = new THREE.Vector3();
+let camDist = FOOT_CAMS[0];
+let eyeHeight = 1.5; // qahramon o'tirsa yoki engashsa kamera ham pastlaydi
 /** Personaj boshqa joyga ko'chirilganda kamera shahar oralab uchib o'tmaydi. */
-const snapCamera = (): void => { focus.set(px, py + 1.55, pz); camDist = 1; };
-const want = new THREE.Vector3();
-let camDist = dist;
+const snapCamera = (): void => { focus.set(px, py + 1.5, pz); camDist = 1; };
+/** Berilgan yo'nalishda devorgacha bo'sh masofa. */
+function clearance(a: number, cp: number, dy: number, long: number, r: number): number {
+  const dx = Math.sin(a) * cp, dz = Math.cos(a) * cp;
+  for (let d = 0.15; d <= long; d += 0.22) if (grid.inWall(focus.x + dx * d, focus.y + dy * d, focus.z + dz * d, r)) return Math.max(0.05, d - 0.28);
+  return long;
+}
 function updateCamera(dt: number): void {
   if (touch.lookDx || touch.lookDy) {
-    look(touch.lookDx * 0.0062, touch.lookDy * 0.0042);
+    const k = 2.6 / Math.max(300, screenView.w); // ekran bo'ylab bir surish ~150 daraja, telefon o'lchamidan qat'i nazar
+    look(touch.lookDx * k, touch.lookDy * k * 0.75);
     touch.lookDx = touch.lookDy = 0;
   }
+  const take = damp(24, dt); // qolgan burilish bir necha kadrga bo'linadi
+  yaw += turnX * take; pitch += turnY * take;
+  turnX -= turnX * take; turnY -= turnY * take;
   if (userCamTimer > 0) userCamTimer -= dt;
-  const car = mode === 'car', sp = Math.abs(carSpeed);
+  const car = mode === 'car', sp = Math.abs(carSpeed), eyes = camMode === 2;
+  pitch = clamp(pitch, eyes ? -0.9 : -0.32, eyes ? 1.2 : 1.1);
+  if (shake > 0) shake = Math.max(0, shake - dt * 1.6);
   if (car && userCamTimer <= 0 && carSpeed > -0.5) {
-    yaw = lerpAngle(yaw, carHeading + Math.PI, damp(1.2 + Math.min(2.4, sp * 0.2), dt));
-    pitch += (0.2 - pitch) * damp(1.5, dt);
+    yaw = lerpAngle(yaw, carHeading + Math.PI, eyes ? damp(12, dt) : damp(1.4 + Math.min(3, sp * 0.24), dt));
+    pitch += ((eyes ? 0.02 : 0.17) - pitch) * damp(1.6, dt);
   }
-  // piyodada kamera GTA uslubida biroz o'ng yelkadan qaraydi
-  let shoulder = car ? 0 : 0.35;
-  while (shoulder > 0.02 && grid.inWall(px + Math.cos(yaw) * shoulder, py + 1.55, pz - Math.sin(yaw) * shoulder, 0.3)) shoulder -= 0.1; // devor yonida markazga qaytadi
-  shoulder = Math.max(0, shoulder);
-  if (car) want.set(carX, groundY(carX, carZ) + 1.45 + (statsOf(carEntry!).len - 4.5) * 0.25, carZ);
-  else want.set(px + Math.cos(yaw) * shoulder, py + 1.55, pz - Math.sin(yaw) * shoulder);
-  const k = damp(car ? 16 : 13, dt);
-  focus.x += (want.x - focus.x) * (car ? 1 : k);
-  focus.z += (want.z - focus.z) * (car ? 1 : k);
-  focus.y += (want.y - focus.y) * k;
-
-  const long = car ? dist + 0.6 + statsOf(carEntry!).len * 0.32 + sp * 0.05 : dist;
   const cp = Math.cos(pitch), dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
-  let free = long;
-  for (let d = 0.15; d <= long; d += 0.25) { // kamera bino ichiga kirmaydi
-    if (!grid.inWall(focus.x + dx * d, focus.y + dy * d, focus.z + dz * d, 0.3)) continue;
-    free = Math.max(0.05, d - 0.3);
-    break;
+  const v = car ? 0 : Math.hypot(hvx, hvz);
+  const wobble = shake * shake * 0.25, t = world.time;
+  const sx = Math.sin(t * 61) * wobble, sy = Math.sin(t * 47 + 1) * wobble;
+
+  fadeDist.value = eyes ? 0.4 : 3.2;
+  if (eyes) { // ko'z bilan: piyodada bosh joyidan, mashinada old oynadan
+    if (car) {
+      const c = carEntry!, tall = c.len > 6.5 || KINDS[c.kind] === 'van', f = c.len / 2 + 0.05;
+      eye.set(carX + Math.sin(carHeading) * f, groundY(carX, carZ) + (tall ? 1.75 : 1.12), carZ + Math.cos(carHeading) * f);
+      focus.copy(eye);
+    } else {
+      player.root.updateMatrixWorld(true);
+      eye.setFromMatrixPosition(player.head.matrixWorld);
+      eye.x -= Math.sin(yaw) * 0.17; eye.z -= Math.cos(yaw) * 0.17; eye.y += 0.09;
+      focus.set(px, py + 1.5, pz);
+    }
+    camera.position.copy(eye);
+    camera.lookAt(eye.x - dx + sx, eye.y - dy + sy, eye.z - dz);
+    camDist = 1;
+    player.root.visible = !car;
+  } else {
+    // piyodada kamera GTA uslubida biroz o'ng yelkadan qaraydi
+    let shoulder = car ? 0 : 0.42;
+    while (shoulder > 0.02 && grid.inWall(px + Math.cos(yaw) * shoulder, py + 1.5, pz - Math.sin(yaw) * shoulder, 0.3)) shoulder -= 0.08; // devor yonida markazga qaytadi
+    shoulder = Math.max(0, shoulder);
+    eyeHeight += ((sitting ? 0.85 : fallen > 0 || player.seated ? 0.8 : crouching ? 1.18 : 1.5) - eyeHeight) * damp(6, dt);
+    if (car) want.set(carX, groundY(carX, carZ) + 1.2 + (statsOf(carEntry!).len - 4.5) * 0.3, carZ);
+    else want.set(px + Math.cos(yaw) * shoulder, py + eyeHeight, pz - Math.sin(yaw) * shoulder);
+    // kamera nishonga yumshoq ergashadi: gorizontal tez, vertikal sekinroq (bordyurda sakramaydi)
+    const kx = damp(car ? 30 : 15, dt);
+    focus.x += (want.x - focus.x) * kx;
+    focus.z += (want.z - focus.z) * kx;
+    focus.y += (want.y - focus.y) * damp(car ? 10 : 9, dt);
+
+    const long = (car ? statsOf(carEntry!).len * 0.62 + 3.3 + CAR_CAMS[camMode] + sp * 0.035 : FOOT_CAMS[camMode] + v * 0.09) * zoom;
+    const free = clearance(yaw, cp, dy, long, 0.28);
+    // yon tomondagi "mo'ylov" nurlar: burchak ortidan devor chiqishidan oldin kamera asta yaqinlashadi
+    const side = Math.min(clearance(yaw + 0.32, cp, dy, long, 0.2), clearance(yaw - 0.32, cp, dy, long, 0.2));
+    const goal = Math.min(free, Math.max(side + 0.9, 1.7));
+    camDist += (goal - camDist) * damp(goal < camDist ? 9 : 2.6, dt);
+    camDist = Math.min(camDist, free);
+    const cx = focus.x + dx * camDist, cz = focus.z + dz * camDist;
+    camera.position.set(cx + sx, Math.max(groundY(cx, cz) + 0.3, focus.y + dy * camDist) + sy, cz);
+    camera.lookAt(focus.x, focus.y, focus.z);
+    // personaj kameraga juda yaqin kelsa ekranni to'smaydi
+    if (!car) player.root.visible = camDist > 0.95;
   }
-  camDist = free < camDist ? free : camDist + (free - camDist) * damp(4, dt);
-  const cx = focus.x + dx * camDist, cz = focus.z + dz * camDist;
-  camera.position.set(cx, Math.max(groundY(cx, cz) + 0.35, focus.y + dy * camDist), cz);
-  camera.lookAt(focus);
-  // personaj kameraga juda yaqin kelsa ekranni to'smaydi
-  if (!car) player.root.visible = camDist > 1.1;
-  const fov = (camera.aspect < 1 ? 72 : 58) + (car ? Math.min(12, sp * 0.3) : 0);
-  if (Math.abs(camera.fov - fov) > 0.05) {
+  const near = eyes ? 0.07 : 0.2, fov = (eyes ? 68 : 60) + (car ? Math.min(13, sp * 0.32) : clamp((v - 3.5) * 1.6, 0, 5));
+  if (Math.abs(camera.fov - fov) > 0.05 || camera.near !== near) {
     camera.fov += (fov - camera.fov) * damp(4, dt);
+    camera.near = near;
     camera.updateProjectionMatrix();
   }
+}
+
+/** Mashina chirog'i: haqiqiy yorug'lik faqat o'yinchining mashinasida. */
+const headlight = new THREE.SpotLight(0xfff1d6, 0, 55, 0.5, 0.65, 1.3);
+scene.add(headlight, headlight.target);
+let lampShown = false;
+function updateLights(): void {
+  const on = mode === 'car' && carLights(), c = carEntry;
+  if (on !== lampShown) setActive('bLight', lampShown = on);
+  headlight.intensity = on ? 40 + env.night * 160 : 0;
+  if (!on || !c) return;
+  const fx = Math.sin(carHeading), fz = Math.cos(carHeading), y = groundY(carX, carZ);
+  headlight.position.set(carX + fx * (c.len / 2 - 0.1), y + 0.85, carZ + fz * (c.len / 2 - 0.1));
+  headlight.target.position.set(carX + fx * 22, y - 0.6, carZ + fz * 22);
 }
 
 const view = new THREE.Frustum();
@@ -486,7 +668,7 @@ function updateTrafficAndWalkers(dt: number): void {
     // o'yinchi uzoqlashsa, qoldirilgan mashina harakatni davom ettiradi (hovlidagilar emas)
     if (c.ai === 'parked' && !c.home && Math.hypot(c.x - px, c.z - pz) > 60 && !inView(c)) resume(world, c);
   });
-  fleet.update(dt, camera.position.x, camera.position.z, Q.cars, Q.carLod, groundY, carSpeed);
+  fleet.update(dt, camera.position.x, camera.position.z, Q.cars, Q.carLod, groundY, carSpeed, carLights());
 
   world.walkers.forEach((p, i) => {
     const hum = hums[i], { root } = hum;
@@ -532,7 +714,16 @@ function districtName(x: number, z: number): string {
 }
 
 // ---- HUD --------------------------------------------------------------------
-const minimap = new Minimap($('minimap') as HTMLCanvasElement, city);
+const mapEl = $('minimap') as HTMLCanvasElement;
+const minimap = new Minimap(mapEl, city);
+/** Mini-xaritaga bosilsa (yoki M) kattalashadi. */
+function bigMap(): void {
+  if (!started) return;
+  minimap.big = !minimap.big;
+  document.body.classList.toggle('mapbig', minimap.big);
+  mapEl.classList.toggle('big', minimap.big);
+}
+mapEl.addEventListener('pointerdown', (e) => { e.preventDefault(); bigMap(); });
 const speedo = new Speedometer(speedEl);
 let hudTimer = 0;
 const setText = (el: HTMLElement, t: string) => { if (el.textContent !== t) el.textContent = t; };
@@ -542,10 +733,11 @@ function updateHud(dt: number, x: number, z: number): void {
   hudTimer -= dt;
   if (hudTimer > 0) return;
   hudTimer = 1 / 20; // xarita sekundiga 20 marta yetarli
-  setText(locEl, `${districtName(x, z)} · ${env.clock()}`);
+  setText(locEl, `${districtName(x, z)}\n${env.clock()}`);
   const near = started && !car && !!nearestCar();
   setCanEnter(near);
-  const prompt = !started || mobile ? (near ? 'O‘TIR — mashinaga o‘tirish' : '') : car ? '[E] Mashinadan tushish' : near ? '[E] Mashinaga o‘tirish' : '';
+  if (noteTimer > 0) { noteTimer -= 1 / 20; minimap.draw(x, z, car ? carHeading : heading, yaw, car, world); return; }
+  const prompt = !started || mobile ? (near ? 'MASHINA tugmasi — mashinaga o‘tirish' : '') : car ? '[E] Mashinadan tushish' : near && fallen <= 0 ? '[E] Mashinaga o‘tirish' : '';
   if (prompt) setText(promptEl, prompt);
   promptEl.style.opacity = prompt ? '1' : '0';
   minimap.draw(x, z, car ? carHeading : heading, yaw, car, world);
@@ -559,8 +751,8 @@ let frames = 0;
 let frameTime = 0;
 function applySize(): void {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, Q.ratio) * scaleNow);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
+  renderer.setSize(screenView.w, screenView.h, false); // CSS o'lchami index.html da
+  camera.aspect = screenView.w / screenView.h;
   camera.updateProjectionMatrix();
 }
 function watchFps(raw: number): void {
@@ -593,11 +785,14 @@ const ui = setupUI({
     paused = p;
     keys.clear();
     releaseTouch();
+    act.horn(false);
     if (p) document.exitPointerLock?.();
+    else if (mobile) void goFullscreen(); // davom etganda yana to'liq ekran
   },
 });
-window.addEventListener('resize', applySize);
-setupTouch(canvas, savedSteer(), () => { if (started && !paused && mode === 'foot') jumpQueued = true; }, toggleCar);
+onFit(applySize);
+fit();
+setupTouch(canvas, savedSteer(), act);
 
 // ---- Asosiy sikl ------------------------------------------------------------
 const clock = new THREE.Clock();
@@ -617,6 +812,7 @@ function frame(): void {
     player.update(dt, 0);
   }
   updateCamera(dt);
+  updateLights();
   camera.updateMatrixWorld();
   view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   updateTrafficAndWalkers(dt);
@@ -641,8 +837,9 @@ declare global { interface Window { __tc?: unknown } }
 if (new URLSearchParams(location.search).has('debug')) {
   window.__tc = {
     world, city, renderer, env, camera,
-    state: () => ({ mode, started, paused, x: mode === 'car' ? carX : px, y: py, z: mode === 'car' ? carZ : pz, heading: mode === 'car' ? carHeading : heading, speed: mode === 'car' ? carSpeed : Math.hypot(hvx, hvz), yaw, pitch, health, grounded, quality, scaleNow, camDist }),
+    state: () => ({ mode, started, paused, x: mode === 'car' ? carX : px, y: py, z: mode === 'car' ? carZ : pz, heading: mode === 'car' ? carHeading : heading, speed: mode === 'car' ? carSpeed : Math.hypot(hvx, hvz), yaw, pitch, health, grounded, quality, scaleNow, camDist, sitting, crouching, fallen, camMode, lights: carLights(), big: minimap.big, seated: player.seated }),
     teleport: (x: number, z: number, h = heading) => { px = x; pz = z; py = groundY(x, z); heading = h; yaw = h + Math.PI; hvx = hvz = 0; snapCamera(); },
-    view: (y: number, p: number, d?: number) => { yaw = y; pitch = p; if (d) dist = d; userCamTimer = 9; },
+    view: (y: number, p: number, d?: number) => { yaw = y; pitch = p; turnX = turnY = 0; if (d) zoom = d / FOOT_CAMS[camMode % 2]; userCamTimer = 9; },
+    act, player,
   };
 }

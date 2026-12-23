@@ -95,6 +95,10 @@ export class Environment {
     this.hills.scale.setScalar(far * 0.9);
   }
 
+  /** Tun darajasi: 0 — kunduz, 1 — tun. */
+  get night(): number {
+    return night.value;
+  }
   clock(): string {
     const m = Math.floor(this.time * 1440);
     return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -120,7 +124,7 @@ export class Environment {
     const moon = elev < -0.03;
     this.sun.color.copy(u.sunCol.value);
     this.sun.intensity = moon ? 0.9 * clamp((-elev - 0.03) * 8, 0, 1) : 3.4 * clamp((elev + 0.03) * 4, 0, 1);
-    this.hemi.intensity = 0.85 + 0.45 * wd + 0.35 * ws;
+    this.hemi.intensity = 1.35 - 0.05 * wd - 0.1 * ws;
     this.scene.environmentIntensity = 0.3 + 0.12 * wd + 0.2 * ws;
 
     // soya kamerasi teksel qadami bilan suriladi — chekkalari "qaynamaydi"

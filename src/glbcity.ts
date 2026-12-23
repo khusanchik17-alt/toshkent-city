@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import centerUrl from '../assets/game/center.glb?url';
 import tashkentUrl from '../assets/game/tashkent.glb?url';
-import { fadeNear, cityMaterials, glowTexture, LayerName, night, TILE } from './materials';
+import { cityMaterials, fadeNear, glowTexture, LayerName, leafMaterial, loadTextures, night, shopMaterial, TEXTURE_COUNT, TILE } from './materials';
 import { RoadNet, Signal, WALK_OFF } from './sim';
 import { Collider, ColliderGrid, mulberry32 } from './util';
 
@@ -80,33 +80,24 @@ function matrices(n: number, f: (i: number, o: THREE.Object3D) => void): Float32
   return out;
 }
 
-/** Barg to'plamlaridan iborat notekis toj (birlik radius). */
-function crownGeometry(lobes: number, detail: number): THREE.BufferGeometry {
-  const rnd = mulberry32(5), parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < lobes; i++) {
-    const a = i * 2.4, up = lobes > 1 ? (i / (lobes - 1)) * 1.1 - 0.55 : 0, r = lobes > 1 ? 0.62 - Math.abs(up) * 0.2 : 1;
-    const out = lobes > 1 ? 0.45 * Math.cos(up * 1.4) : 0;
-    const g = new THREE.IcosahedronGeometry(r, detail), p = g.getAttribute('position');
-    const jitter = new Map<string, number>();
-    const cols = new Float32Array(p.count * 3);
+/** Daraxt toji: barg rasmli kartochkalar (birlik radius). Uzoqdagi daraxtlar uchun kartochkalar kam. */
+function crownGeometry(cards: number, size: number, spread: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], v = new THREE.Vector3();
+  for (let i = 0; i < cards; i++) {
+    const far = cards < 4, a = far ? (i * Math.PI) / cards : i * 2.4, up = far ? 0 : 1 - (2 * (i + 0.5)) / cards, flat = Math.sqrt(1 - up * up);
+    const S = far ? size : size * (0.8 + 0.4 * ((i * 0.618) % 1)), g = new THREE.PlaneGeometry(S, S), dir = new THREE.Vector3(Math.sin(a) * flat, up * 0.75, Math.cos(a) * flat);
+    if (!far) g.rotateZ((i % 5) * 0.5 - 1); // bir xil barg naqshi takrorlanmasin
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.copy(dir).setY(dir.y * 0.7).normalize()));
+    const out = far ? 0 : spread * (0.75 + 0.5 * ((i * 0.381) % 1));
+    g.translate(dir.x * out, dir.y * out, dir.z * out);
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), cols = new Float32Array(p.count * 3);
     for (let k = 0; k < p.count; k++) {
-      const key = [p.getX(k), p.getY(k), p.getZ(k)].map((v) => v.toFixed(3)).join();
-      if (!jitter.has(key)) jitter.set(key, 0.86 + rnd() * 0.28);
-      const j = jitter.get(key)!;
-      p.setXYZ(k, p.getX(k) * j + Math.cos(a) * out, p.getY(k) * j + up, p.getZ(k) * j + Math.sin(a) * out);
-      const shade = 0.62 + 0.38 * THREE.MathUtils.clamp((p.getY(k) + 0.9) / 1.6, 0, 1) + (rnd() - 0.5) * 0.08; // pastki barglar quyuqroq
-      cols.set([shade, shade, shade * 0.92], k * 3);
+      v.fromBufferAttribute(p, k).normalize();
+      n.setXYZ(k, v.x * 0.8, v.y * 0.8 + 0.45, v.z * 0.8);
+      cols.fill(0.5 + 0.5 * THREE.MathUtils.clamp((p.getY(k) + 0.9) / 1.5, 0, 1), k * 3, k * 3 + 3); // pastki barglar quyuqroq
     }
-    g.computeVertexNormals();
-    // normallar qisman tojdan tashqariga: yumshoq, "bargli" yoritish
-    const n = g.getAttribute('normal'), v = new THREE.Vector3();
-    for (let k = 0; k < p.count; k++) {
-      v.set(p.getX(k), p.getY(k), p.getZ(k)).normalize().multiplyScalar(1.4);
-      v.set(n.getX(k) + v.x, n.getY(k) + v.y, n.getZ(k) + v.z).normalize();
-      n.setXYZ(k, v.x, v.y, v.z);
-    }
+    n.needsUpdate = true;
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    g.deleteAttribute('uv');
     parts.push(g);
   }
   return mergeGeometries(parts)!;
@@ -187,22 +178,158 @@ function worldUV(g: THREE.BufferGeometry, tile: number): void {
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
-export async function loadCity(id: MapId, scene: THREE.Scene, onProgress: (f: number) => void): Promise<City> {
-  const gltf = await new GLTFLoader().loadAsync(MAPS[id].url, (e) => e.total && onProgress(Math.min(1, e.loaded / e.total)));
+// ---- Binolar pardozi ----
+const BRICKS = [[0.62, 0.33, 0.22], [0.72, 0.5, 0.33], [0.78, 0.66, 0.47], [0.5, 0.27, 0.2], [0.7, 0.6, 0.5]];
+const PLASTER = [[0.78, 0.72, 0.6], [0.66, 0.68, 0.7], [0.8, 0.78, 0.74], [0.72, 0.6, 0.48], [0.6, 0.66, 0.62]];
+interface Block { x0: number; x1: number; z0: number; z1: number; top: number; brick: number; panel: number; rgb: number[] }
+/** Har binoga bitta devor turi: g'isht, beton panel yoki suvoq (balandligi va tasodifga qarab). */
+function blocksOf(data: CityData): Block[] {
+  const rnd = mulberry32(41);
+  return data.colliders.filter((c) => c[5]).map(([x0, x1, z0, z1, top]) => {
+    const r = rnd(), brick = r < (top < 14 ? 0.6 : 0.36), panel = !brick && r > (top < 14 ? 0.85 : 0.58), l = brick ? BRICKS : PLASTER;
+    return { x0, x1, z0, z1, top, brick: brick ? 1 : 0, panel: panel ? 1 : 0, rgb: l[Math.floor(rnd() * l.length)] };
+  });
+}
+/** Devor vertexlariga bino turini yozadi va rangini tabiiy tusga yaqinlashtiradi. */
+function dressWalls(g: THREE.BufferGeometry, find: (x: number, z: number) => Block | undefined): void {
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), old = g.getAttribute('color'), kind = new Float32Array(p.count * 2), col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    // nuqta normalga teskari ichkariga suriladi: burchakda qo'shni bino topilmaydi
+    const b = find(p.getX(i) - n.getX(i) * 0.05, p.getZ(i) - n.getZ(i) * 0.05), wall = Math.abs(n.getY(i)) < 0.5;
+    const c = [old.getX(i), old.getY(i), old.getZ(i)];
+    if (b && wall && b.top > 6) {
+      const lum = 0.55 + 0.75 * (c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1); // modeldagi yorqinlik farqi saqlanadi
+      for (let k = 0; k < 3; k++) c[k] += (b.rgb[k] * lum - c[k]) * (b.brick ? 0.85 : 0.6);
+    }
+    if (b) kind.set([b.brick, b.panel], i * 2);
+    col.set(c, i * 3);
+  }
+  g.setAttribute('kind', new THREE.BufferAttribute(kind, 2));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+/** Ko'chaga qaragan binolarning birinchi qavatida vitrinalar. */
+function shopfronts(blocks: Block[], net: RoadNet, y: number): THREE.BufferGeometry | null {
+  const rnd = mulberry32(12), parts: THREE.BufferGeometry[] = [], H = 3.5, W = 3.5, D = 0.22;
+  for (const b of blocks) {
+    if (b.top < 9.5 || rnd() < 0.45) continue;
+    let best = 12, face = -1;
+    [b.x0, b.x1, b.z0, b.z1].forEach((v, f) => net.c.forEach((c, i) => {
+      const d = f % 2 ? c - net.hw[i] - v : v - c - net.hw[i]; // devordan tashqaridagi yo'l chetigacha
+      if (d > 0 && d < best) { best = d; face = f; }
+    }));
+    if (face < 0) continue;
+    const alongX = face > 1, L = alongX ? b.x1 - b.x0 : b.z1 - b.z0, n = Math.min(8, Math.floor((L - 0.6) / W));
+    if (n < 1) continue;
+    const w = n * W, g = new THREE.BoxGeometry(w, H, D), uv = g.getAttribute('uv'), nor = g.getAttribute('normal'), col = new Float32Array(24 * 3).fill(1), start = Math.floor(rnd() * 4) / 4;
+    for (let i = 0; i < 24; i++) {
+      if (nor.getZ(i) > 0.5) uv.setX(i, start + uv.getX(i) * n * 0.25);
+      else { uv.setXY(i, 0.003, 0.5); col.fill(nor.getY(i) > 0.5 ? 0.5 : 0.8, i * 3, i * 3 + 3); } // yon va ust tomoni: ustun rangi
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.rotateY([-Math.PI / 2, Math.PI / 2, Math.PI, 0][face]);
+    const mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2, o = D / 2 - 0.02;
+    g.translate(face === 0 ? b.x0 - o : face === 1 ? b.x1 + o : mx, y + H / 2, face === 2 ? b.z0 - o : face === 3 ? b.z1 + o : mz);
+    parts.push(g);
+  }
+  return parts.length ? mergeGeometries(parts) : null;
+}
+type Rect4 = [number, number, number, number];
+const sideOf = (b: Block, f: number): Rect4 => (f > 1 ? [b.x0, b.x1, f === 2 ? b.z0 : b.z1, f === 2 ? b.z0 : b.z1] : [f ? b.x1 : b.x0, f ? b.x1 : b.x0, b.z0, b.z1]);
+const NORMAL = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+/** Modelda derazasiz qolgan (bo'm-bo'sh) devorlarga derazalar: har katak uchun bitta mesh. */
+function blankWindows(blocks: Block[], glass: THREE.BufferGeometry[], find: (x: number, z: number) => Block | undefined): THREE.BufferGeometry[] {
+  const has = new Set<string>(), ids = new Map(blocks.map((b, i) => [b, i]));
+  for (const g of glass) {
+    const p = g.getAttribute('position'), n = g.getAttribute('normal');
+    for (let i = 0; i < p.count; i++) {
+      const nx = Math.round(n.getX(i)), nz = Math.round(n.getZ(i)), b = find(p.getX(i) - nx * 0.5, p.getZ(i) - nz * 0.5);
+      if (b) has.add(`${ids.get(b)},${NORMAL.findIndex(([x, z]) => x === nx && z === nz)}`);
+    }
+  }
+  const cells = new Map<string, { pos: number[]; nor: number[]; uv: number[]; idx: number[] }>(), rnd = mulberry32(8);
+  blocks.forEach((b, i) => {
+    if (b.top < 9.5) return;
+    for (let f = 0; f < 4; f++) {
+      if (has.has(`${i},${f}`)) continue;
+      const [x0, x1, z0, z1] = sideOf(b, f), L = x1 - x0 + (z1 - z0), n = Math.floor((L - 1.6) / 3), [nx, nz] = NORMAL[f];
+      if (n < 1 || find((x0 + x1) / 2 + nx * 0.6, (z0 + z1) / 2 + nz * 0.6)) continue; // boshqa binoga taqalgan devor
+      const key = `${Math.floor(x0 / 60)},${Math.floor(z0 / 60)}`, c = cells.get(key) ?? { pos: [], nor: [], uv: [], idx: [] };
+      cells.set(key, c);
+      const bare = Math.floor(rnd() * n * 3); // ba'zi devorda bir ustun (zinapoya) derazasiz
+      for (let k = 0; k < n; k++) for (let y = 1.4; y + 2 < b.top && k !== bare; y += 2.8) {
+        const u = (k - (n - 1) / 2) * ((L - 1.2) / n), w = 0.75, o = c.pos.length / 3, mx = (x0 + x1) / 2 + nx * 0.03, mz = (z0 + z1) / 2 + nz * 0.03;
+        for (const [du, dv] of [[-w, 0], [w, 0], [w, 1.4], [-w, 1.4]]) { // o'ngga yo'nalish: normalga nisbatan
+          c.pos.push(mx + (u + du) * nz, y + dv, mz - (u + du) * nx);
+          c.nor.push(nx, 0, nz);
+          c.uv.push(((du / w + 1) / 2) * 2, dv / 1.4);
+        }
+        c.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      }
+    }
+  });
+  return [...cells.values()].filter((c) => c.idx.length).map((c) => {
+    const g = new THREE.BufferGeometry(), n = c.pos.length / 3;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(c.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(c.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n).fill([0.09, 0.14, 0.19]).flat(), 3));
+    g.setIndex(c.idx);
+    return g;
+  });
+}
+/** Trotuar chetidagi bordyur toshlari. */
+function curbs(net: RoadNet, roadY: number, walkY: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], W = 0.22, h = walkY + 0.02 - roadY + 0.1, y = walkY + 0.02 - h / 2;
+  net.c.forEach((c, i) => {
+    for (const s of [-1, 1]) {
+      const u = c + s * (net.hw[i] + W / 2);
+      if (u < net.min || u > net.max) continue;
+      for (let k = 0; k + 1 < net.c.length; k++) {
+        const a = net.c[k] + net.hw[k], b = net.c[k + 1] - net.hw[k + 1], L = b - a, m = (a + b) / 2;
+        parts.push(box(W, h, L, u, y, m), box(L, h, W, m, y, u));
+      }
+    }
+  });
+  const g = mergeGeometries(parts)!;
+  g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.56), 3));
+  worldUV(g, 1.6);
+  return g;
+}
+
+export async function loadCity(id: MapId, scene: THREE.Scene, relief: boolean, onProgress: (f: number) => void): Promise<City> {
+  let model = 0, images = 0;
+  const report = () => onProgress(model * 0.7 + (images / TEXTURE_COUNT) * 0.3);
+  const [gltf, tex] = await Promise.all([
+    new GLTFLoader().loadAsync(MAPS[id].url, (e) => { if (e.total) { model = Math.min(1, e.loaded / e.total); report(); } }),
+    loadTextures(() => { images++; report(); }),
+  ]);
   const data = gltf.scene.userData.city as CityData | undefined;
   if (!data) throw new Error('Shahar faylida ma\'lumot yo\'q (npm run models)');
-  const { net, roadY, walkY } = data, mats = cityMaterials();
+  const { net, roadY, walkY } = data, mats = cityMaterials(tex, relief);
+  const blocks = blocksOf(data), blockGrid = new Map<string, Block[]>(), cell = (x: number, z: number) => `${Math.floor(x / 24)},${Math.floor(z / 24)}`;
+  for (const b of blocks) for (let x = Math.floor(b.x0 / 24); x <= Math.floor(b.x1 / 24); x++) for (let z = Math.floor(b.z0 / 24); z <= Math.floor(b.z1 / 24); z++) {
+    const k = `${x},${z}`, l = blockGrid.get(k);
+    if (l) l.push(b); else blockGrid.set(k, [b]);
+  }
+  const blockAt = (x: number, z: number) => blockGrid.get(cell(x, z))?.find((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
 
   interface Chunk { mesh: THREE.Mesh; layer: LayerName; x: number; z: number; r: number }
   const chunks: Chunk[] = [];
   gltf.scene.updateMatrixWorld(true);
-  for (const o of [...gltf.scene.children]) {
+  const parts = [...gltf.scene.children];
+  for (const g of blankWindows(blocks, parts.filter((o) => o.name.startsWith('glass')).map((o) => (o as THREE.Mesh).geometry), blockAt)) {
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial());
+    m.name = 'glass_extra';
+    parts.push(m);
+  }
+  for (const o of parts) {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) continue;
     const layer = mesh.name.split('_')[0] as LayerName;
     (mesh.material as THREE.Material).dispose();
     mesh.material = mats[layer];
     if (TILE[layer]) worldUV(mesh.geometry, TILE[layer]);
+    if (layer === 'solid') dressWalls(mesh.geometry, blockAt);
     mesh.receiveShadow = layer !== 'glass';
     mesh.castShadow = layer === 'solid' || layer === 'detail';
     mesh.matrixAutoUpdate = false;
@@ -228,17 +355,30 @@ export async function loadCity(id: MapId, scene: THREE.Scene, onProgress: (f: nu
     scene.add(m);
   }
 
-  // ---- Daraxtlar: yaqinda ko'p qirrali toj, uzoqda sodda ----
+  const edge = new THREE.Mesh(curbs(net, roadY, walkY), mats.detail);
+  edge.receiveShadow = true;
+  scene.add(edge);
+  const shopMat = shopMaterial(tex), shopGeo = shopfronts(blocks, net, walkY);
+  if (shopGeo) {
+    const m = new THREE.Mesh(shopGeo, shopMat);
+    m.receiveShadow = true;
+    scene.add(m);
+  }
+
+  // ---- Daraxtlar: yaqinda ko'p bargli toj, uzoqda uch kartochka ----
   const T = data.trees, rnd = mulberry32(3);
   const turn = T.map(() => rnd() * 6.28);
   const crownM = matrices(T.length, (i, o) => { const [x, z, , y, r, sy] = T[i]; o.position.set(x, y, z); o.rotation.y = turn[i]; o.scale.set(r, r * sy, r); });
   const trunkM = matrices(T.length, (i, o) => { const [x, z, h, y, r] = T[i]; o.position.set(x, 0, z); o.scale.set(0.6 + r * 0.25, Math.min(h + 0.8, y), 0.6 + r * 0.25); });
   const tint = new Float32Array(T.length * 3), col = new THREE.Color();
-  T.forEach((t, i) => col.setHex(t[6]).multiplyScalar(1.15 + rnd() * 0.3).toArray(tint, i * 3));
-  const leaf = fadeNear(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  T.forEach((t, i) => { // rasm rangi asosiy, modeldagi rang tus beradi
+    col.setHex(t[6]);
+    col.multiplyScalar(1 / Math.max(col.r, col.g, col.b)).lerp(new THREE.Color(1, 1, 1), 0.45).multiplyScalar(1.05 + rnd() * 0.4).toArray(tint, i * 3);
+  });
+  const leaf = leafMaterial(tex);
   const bark = fadeNear(new THREE.MeshStandardMaterial({ color: 0x5a4330, roughness: 1 }));
-  const crownHi = new NearSet(crownGeometry(6, 1), leaf, crownM, tint, scene, true);
-  const crownLo = new NearSet(crownGeometry(1, 1), leaf, crownM, tint, scene, false);
+  const crownHi = new NearSet(crownGeometry(18, 1.5, 0.68), leaf, crownM, tint, scene, true);
+  const crownLo = new NearSet(crownGeometry(3, 2.6, 0), leaf, crownM, tint, scene, false);
   const trunks = new NearSet(new THREE.CylinderGeometry(0.14, 0.22, 1, 7, 1, true).translate(0, 0.5, 0), bark, trunkM, null, scene, true);
 
   // ---- Ko'cha chiroqlari ----
@@ -319,6 +459,7 @@ export async function loadCity(id: MapId, scene: THREE.Scene, onProgress: (f: nu
   let ux = Infinity, uz = 0;
   const update = (x: number, z: number, v: ViewRange, force = false) => {
     glowMat.opacity = night.value * 0.32;
+    shopMat.emissiveIntensity = 0.12 + night.value * 0.75;
     lampHead.emissiveIntensity = 0.15 + night.value * 3.2;
     lampGlow.mesh.visible = night.value > 0.02 && lampGlow.mesh.count > 0;
     if (!force && Math.hypot(x - ux, z - uz) < 6) return;

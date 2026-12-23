@@ -16,24 +16,34 @@ npm run models   # asl GLB modellardan o‘yin modellarini qayta yaratish
 
 ## Boshqaruv
 
+O‘yin yotiq ekranda ishlaydi: telefon tik ushlansa, tasvir o‘zi yotiq holatga buriladi.
+
 | | Telefon | Kompyuter |
 |---|---|---|
 | Yurish / yugurish | chap joystick / YUGUR (yoki joystick chetigacha) | WASD / Shift |
-| Kamera | ekranning bo‘sh joyini surish | sichqoncha, g‘ildirak — masofa |
+| Qarash | ekranning bo‘sh joyini surish | sichqoncha, g‘ildirak — masofa |
 | Sakrash | SAKRA | Space |
-| Mashinaga o‘tirish / tushish | O‘TIR / TUSH | E |
-| Haydash | rul (yoki ◀ ▶), GAZ, TORMOZ | WASD, Space — qo‘l tormozi |
-| Pauza, grafika, xarita | yuqoridagi ⏸ | P yoki Esc |
+| Musht | MUSHT | F yoki chap tugma |
+| Engashib yurish / o‘tirish | ENGASH / O‘TIR | C / X |
+| Salomlashish | SALOM | G |
+| Mashinaga o‘tirish / tushish | MASHINA / TUSH | E |
+| Haydash | rul (yoki ◀ ▶), GAZ, TORMOZ, QO‘L | WASD, Space — qo‘l tormozi |
+| Signal / chiroq | SIGNAL / CHIROQ | H / L |
+| Kamera: yaqin, uzoq, ko‘z bilan | KAMERA | V |
+| Katta xarita | mini-xaritani bosish | M |
+| Pauza, grafika, xarita tanlash | yuqoridagi ⏸ | P yoki Esc |
 
 ## Fayllar
 
 - `src/main.ts` — asosiy sikl, qahramon, haydash, kamera
 - `src/glbcity.ts` — shahar modeli, daraxt, chiroq, svetofor, to‘siqlar, masofaga qarab yashirish va LOD
 - `src/sim.ts` — trafik, svetofor va piyodalar AI (three.js ga bog‘liq emas, `npm test` shuni tekshiradi)
-- `src/vehicles.ts` — 8 turdagi mashina · `src/person.ts`, `src/character.ts` — odam tanasi va animatsiyalari
+- `src/vehicles.ts` — 8 turdagi mashina · `src/person.ts`, `src/character.ts`, `src/motion.ts` — odam tanasi, yurish, yugurish va harakatlari
 - `src/touch.ts`, `src/hud.ts`, `src/ui.ts` — telefon tugmalari, mini-xarita, spidometr, menyu
+- `src/screen.ts` — yotiq ekran va o‘lchamlar · `src/sound.ts` — signal va zarba ovozi
 - `src/env.ts`, `src/materials.ts` — osmon, kun/tun, soya, teksturalar
 - `tools/optimize_city.mjs`, `tools/extract_rig.mjs` — `assets/models` (asl) → `assets/game` (o‘yin uchun)
+- `tools/make_textures.py` — `assets/textures` dagi choksiz tekstura va relyef xaritalarini tayyorlaydi
 
 ## Grafika
 

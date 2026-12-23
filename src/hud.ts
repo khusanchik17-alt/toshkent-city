@@ -15,6 +15,7 @@ export class Minimap {
   private readonly ox: number;
   private readonly oz: number;
   private zoom = 1;
+  big = false; // katta xarita ochilgan
 
   constructor(private readonly canvas: HTMLCanvasElement, city: City) {
     this.g = ctx2d(canvas);
@@ -42,7 +43,7 @@ export class Minimap {
 
   draw(x: number, z: number, heading: number, yaw: number, inCar: boolean, world: World): void {
     const { g } = this, S = this.canvas.width, R = S / 2;
-    this.zoom += ((inCar ? 0.62 : 1) - this.zoom) * 0.08;
+    this.zoom += ((this.big ? 0.42 : inCar ? 0.62 : 1) - this.zoom) * (this.big ? 0.3 : 0.08);
     const k = (R / 75) * this.zoom; // piksel/metr
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = '#2c3a2c';

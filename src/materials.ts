@@ -1,8 +1,22 @@
-// Protsedural teksturalar va shahar materiallari (rasm fayllari yuklanmaydi)
+// Shahar materiallari: rasm teksturalari + relyef (normal) xaritalari, devor va oyna shaderlari.
+// Rasmlar tools/make_textures.py bilan choksiz qilib tayyorlangan (assets/textures).
 import * as THREE from 'three';
-import { mulberry32 } from './util';
 
-const rnd = mulberry32(77);
+const FILES = import.meta.glob('../assets/textures/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+export type TexName = 'asphalt' | 'brick' | 'concrete' | 'grass' | 'leaves' | 'paving' | 'shops';
+export type Textures = Record<TexName | `${TexName}_n`, THREE.Texture>;
+export async function loadTextures(onEach: () => void): Promise<Textures> {
+  const loader = new THREE.TextureLoader();
+  return Object.fromEntries(await Promise.all(Object.entries(FILES).map(async ([path, url]) => {
+    const name = path.split('/').pop()!.replace('.webp', ''), t = await loader.loadAsync(url);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = name.endsWith('_n') ? 2 : 8;
+    if (!name.endsWith('_n')) t.colorSpace = THREE.SRGBColorSpace;
+    onEach();
+    return [name, t];
+  }))) as Textures;
+}
+export const TEXTURE_COUNT = Object.keys(FILES).length;
 
 function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -16,68 +30,6 @@ function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D) => void
   tex.anisotropy = 4;
   return tex;
 }
-/** Mayda dog'lar: o'rtacha yorqinligi oq atrofida, vertex rangga ko'paytiriladi. */
-function speckle(g: CanvasRenderingContext2D, size: number, n: number, max: number, alpha: number): void {
-  for (let i = 0; i < n; i++) {
-    const r = 0.5 + rnd() * max, x = rnd() * size, y = rnd() * size;
-    const tone = rnd() < 0.5 ? '0,0,0' : '255,255,255', a = (rnd() * alpha).toFixed(3);
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) { // chok ko'rinmasligi uchun chetdagilar takrorlanadi
-      const cx = x + ox, cy = y + oy;
-      if (cx + r < 0 || cy + r < 0 || cx - r > size || cy - r > size) continue;
-      if (r > 4) { // katta dog'lar chekkasi yumshoq
-        const soft = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-        soft.addColorStop(0, `rgba(${tone},${a})`);
-        soft.addColorStop(1, `rgba(${tone},0)`);
-        g.fillStyle = soft;
-      } else g.fillStyle = `rgba(${tone},${a})`;
-      g.beginPath();
-      g.arc(cx, cy, r, 0, 7);
-      g.fill();
-    }
-  }
-}
-const base = (g: CanvasRenderingContext2D, size: number, c: string) => { g.fillStyle = c; g.fillRect(0, 0, size, size); };
-
-const asphaltTex = () => canvasTexture(512, (g) => {
-  base(g, 512, '#d8d8d8');
-  speckle(g, 512, 26, 60, 0.07);
-  speckle(g, 512, 7000, 0.9, 0.2);
-  g.strokeStyle = 'rgba(0,0,0,.35)';
-  g.lineWidth = 1.2;
-  for (let i = 0; i < 5; i++) {
-    let x = rnd() * 512, y = rnd() * 512;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let k = 0; k < 9; k++) g.lineTo((x += rnd() * 36 - 18), (y += rnd() * 30 - 8));
-    g.stroke();
-  }
-});
-const pavingTex = () => canvasTexture(256, (g) => {
-  base(g, 256, '#e4e4e4');
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    const v = 214 + Math.floor(rnd() * 34);
-    g.fillStyle = `rgb(${v},${v},${v})`;
-    g.fillRect(i * 64 + 1.5, j * 64 + 1.5, 61, 61);
-  }
-  speckle(g, 256, 900, 1.2, 0.2);
-});
-const plasterTex = () => canvasTexture(256, (g) => {
-  base(g, 256, '#eeeeee');
-  speckle(g, 256, 30, 44, 0.05);
-  speckle(g, 256, 1500, 1.4, 0.1);
-  g.fillStyle = 'rgba(0,0,0,.10)'; // panel choklari
-  g.fillRect(0, 0, 256, 2);
-  g.fillRect(0, 0, 1.5, 256);
-});
-const grassTex = () => canvasTexture(256, (g) => {
-  base(g, 256, '#d2d2d2');
-  speckle(g, 256, 40, 30, 0.12);
-  for (let i = 0; i < 3600; i++) {
-    g.fillStyle = `rgba(${rnd() < 0.55 ? '20,40,0' : '240,255,170'},${(rnd() * 0.3).toFixed(2)})`;
-    g.fillRect(rnd() * 256, rnd() * 256, 1.3, 3 + rnd() * 4);
-  }
-});
-
 /** Tun darajasi (0..1): oyna chiroqlari, faralar va ko'cha chiroqlari shu qiymatga bog'liq. */
 export const night = { value: 0 };
 
@@ -98,8 +50,14 @@ function glassMaterial(): THREE.MeshStandardMaterial {
         frame *= 1.0 - smoothstep(0.25, 0.8, max(fw.x, fw.y));
         vec3 id = floor(vWorld / vec3(3.1, 2.7, 3.1));
         float lamp = h21(id);
-        diffuseColor.rgb = mix(diffuseColor.rgb * mix(0.35, 0.75, lamp), vec3(0.62), frame);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, frame);')
+        float near = 1.0 - smoothstep(0.06, 0.3, max(fw.x, fw.y));
+        float curtain = step(0.35, lamp) * (1.0 - smoothstep(0.16 + lamp * 0.2, 0.2 + lamp * 0.2, min(pane.x, 1.0 - pane.x))) * (0.8 + 0.2 * sin(pane.x * 90.0) * near);
+        curtain = max(curtain, step(0.8, lamp) * step(1.0 - fract(lamp * 7.0) * 0.8, pane.y) * (0.85 + 0.15 * sin(pane.y * 70.0) * near));
+        vec3 room = diffuseColor.rgb * mix(0.35, 0.75, lamp);
+        room = mix(room, mix(vec3(0.42, 0.38, 0.32), vec3(0.3, 0.34, 0.38), fract(lamp * 13.0)), curtain * 0.55);
+        room *= mix(0.45, 1.0, smoothstep(0.0, 0.16, 1.0 - pane.y)) * mix(0.7, 1.0, smoothstep(0.0, 0.1, pane.x)); // deraza chuqurligi soyasi
+        diffuseColor.rgb = mix(room, vec3(0.62) * mix(0.75, 1.0, step(0.04, pane.y)), frame);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, max(frame, curtain * 0.35));')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - frame;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += (1.0 - frame) * step(0.52, lamp) * uNight * mix(vec3(1.0, 0.62, 0.28), vec3(0.75, 0.85, 1.0), step(0.86, lamp)) * (0.5 + lamp * 0.7);`);
@@ -107,51 +65,109 @@ function glassMaterial(): THREE.MeshStandardMaterial {
   return m;
 }
 
+/** Kameraga shundan yaqin daraxt va ustunlar shaffoflashadi; ko'z bilan qaraganda deyarli o'chiriladi. */
+export const fadeDist = { value: 3.2 };
 /** Kamera va qahramon orasidagi daraxt, ustun kabi narsalar shaffoflashadi (nuqtali), ko'rinishni to'smaydi. */
 export function fadeNear<T extends THREE.Material>(m: T): T {
   m.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace('void main() {', `void main() {
-      float nearK = smoothstep(2.6, 4.4, length(vViewPosition));
-      if (nearK < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > nearK * 0.88 + 0.12) discard;`);
+    s.uniforms.fadeDist = fadeDist;
+    s.fragmentShader = s.fragmentShader.replace('void main() {', `uniform float fadeDist;
+    void main() {
+      float nearK = smoothstep(fadeDist * 0.72, fadeDist, length(vViewPosition));
+      if (nearK < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= nearK) discard;`);
   };
   return m;
 }
 
-/** Bino devorlari: yer yaqinida to'q poydevor va qavat choklari (modelda devorlar bir tekis). */
-function wallMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: 0.82 });
+const NOISE = `
+float hx(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hx(i), hx(i + vec2(1, 0)), f.x), mix(hx(i + vec2(0, 1)), hx(i + vec2(1, 1)), f.x), f.y); }`;
+
+/** Takrorlanuvchi tekstura ko'zga tashlanmasligi uchun yirik dog'lar qo'shiladi. */
+function ground(p: THREE.MeshStandardMaterialParameters, freq: number, amount: number): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, ...p });
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPos; varying float vWall;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPos = position; vWall = 1.0 - abs(normal.y);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPos; varying float vWall;')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        if (vWall > 0.5) {
-          float fy = fwidth(vPos.y) + 1e-4;
-          float plinth = 1.0 - smoothstep(1.0, 1.0 + fy, vPos.y);
-          float seam = (1.0 - smoothstep(0.03, 0.03 + fy, abs(mod(vPos.y - 1.0, 3.0) - 1.5) * -1.0 + 1.5)) * (1.0 - smoothstep(0.1, 0.5, fy));
-          diffuseColor.rgb *= (1.0 - 0.42 * plinth) * (1.0 - 0.16 * seam) * mix(0.82, 1.0, smoothstep(0.0, 6.0, vPos.y));
-        }`);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vGround;${NOISE}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float blotch = noise2(vGround * ${freq.toFixed(3)}) * 0.6 + noise2(vGround * ${(freq * 3.7).toFixed(3)}) * 0.4;
+        diffuseColor.rgb *= 1.0 + (blotch - 0.5) * ${amount.toFixed(2)};`);
   };
+  m.customProgramCacheKey = () => `ground${freq}|${amount}`;
+  return m;
+}
+
+/** Devor turi vertexda beriladi: x — g'isht ulushi, y — panel choklari kuchi. */
+function wallMaterial(t: Textures, relief: boolean): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: t.concrete, normalMap: relief ? t.concrete_n : null, roughness: 0.86 });
+  m.normalScale.setScalar(1.1);
+  m.onBeforeCompile = (s) => {
+    s.uniforms.brickMap = { value: t.brick };
+    s.uniforms.brickNormal = { value: t.brick_n };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 kind; varying vec2 vKind; varying vec3 vPos; varying float vWall;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPos = position; vWall = 1.0 - abs(normal.y); vKind = kind;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec2 vKind; varying vec3 vPos; varying float vWall; uniform sampler2D brickMap, brickNormal;${NOISE}`)
+      .replace('#include <map_fragment>', `
+        vec2 brickUv = vMapUv * vec2(2.1333, 2.6667); // 1.5 x 1.2 m
+        float brickK = vWall > 0.5 ? vKind.x : 0.0;
+        diffuseColor *= mix(texture2D(map, vMapUv), texture2D(brickMap, brickUv), brickK);
+        float side = vMapUv.x * 3.2;
+        float fy = fwidth(vPos.y) + 1e-4, seams = 0.0, plinth = 0.0;
+        if (vWall > 0.5) {
+          plinth = 1.0 - smoothstep(0.9, 0.9 + fy, vPos.y - 0.3);
+          float fx = fwidth(side) + 1e-4;
+          vec2 q = abs(fract(vec2(side / 3.2, (vPos.y - 1.0) / 2.8)) - 0.5);
+          seams = max(smoothstep(0.492 - fx * 0.3, 0.496, q.x), smoothstep(0.49 - fy * 0.3, 0.495, q.y)) * vKind.y * (1.0 - smoothstep(0.08, 0.4, max(fx, fy)));
+          float streak = noise2(vec2(side * 1.7, vPos.y * 0.09)) * 0.6 + noise2(vec2(side * 6.0, vPos.y * 0.25)) * 0.4;
+          float blot = noise2(vec2(side, vPos.y) * 0.21);
+          diffuseColor.rgb *= (0.84 + 0.2 * streak + 0.1 * blot) * mix(0.78, 1.0, smoothstep(0.0, 4.5, vPos.y)) * (1.0 - 0.38 * plinth) * (1.0 - 0.45 * seams);
+        } else diffuseColor.rgb *= 0.8 + 0.3 * noise2(vPos.xz * 0.3);`)
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 mapN = mix(texture2D(normalMap, vNormalMapUv).xyz, texture2D(brickNormal, brickUv).xyz, brickK) * 2.0 - 1.0;
+          mapN.xy *= normalScale;
+          normal = normalize(tbn * mapN);
+        #endif`);
+  };
+  return m;
+}
+
+/** Vitrinalar: kunduzi oyna, tunda ichidan yorug'. */
+export function shopMaterial(t: Textures): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ map: t.shops, vertexColors: true, emissiveMap: t.shops, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.42, metalness: 0.1 });
+}
+/** Barglar: rasmli kartochkalar, normal tojdan tashqariga qaraydi — yumshoq yorug'lik. */
+export function leafMaterial(t: Textures): THREE.MeshStandardMaterial {
+  const m = fadeNear(new THREE.MeshStandardMaterial({ map: t.leaves, vertexColors: true, roughness: 0.9, alphaTest: 0.4, side: THREE.DoubleSide, envMapIntensity: 0.6 })), fade = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    fade.call(m, s, r);
+    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse += diffuseColor.rgb * 0.06;');
+  };
+  m.customProgramCacheKey = () => 'leaf';
   return m;
 }
 
 export type LayerName = 'ground' | 'asphalt' | 'walk' | 'mark' | 'grass' | 'water' | 'solid' | 'glass' | 'detail';
 /** uv qadami (m): shu masofada tekstura bir marta takrorlanadi. 0 — tekstura yo'q. */
-export const TILE: Record<LayerName, number> = { ground: 9, asphalt: 11, walk: 4.8, mark: 0, grass: 6, water: 0, solid: 3.2, glass: 0, detail: 0 };
+export const TILE: Record<LayerName, number> = { ground: 5, asphalt: 6, walk: 2.5, mark: 0, grass: 3.2, water: 0, solid: 3.2, glass: 0, detail: 3.2 };
 
-export function cityMaterials(): Record<LayerName, THREE.MeshStandardMaterial> {
+/** relief=false — past grafika: relyef xaritalarisiz (tezroq). */
+export function cityMaterials(t: Textures, relief: boolean): Record<LayerName, THREE.MeshStandardMaterial> {
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...p });
-  const grass = grassTex();
+  const nm = (n: THREE.Texture, k: number) => (relief ? { normalMap: n, normalScale: new THREE.Vector2(k, k) } : {});
   return {
-    ground: std({ map: grass, roughness: 1 }),
-    asphalt: std({ color: new THREE.Color(2.3, 2.2, 2.05), map: asphaltTex(), roughness: 0.9 }),
-    walk: std({ map: pavingTex(), roughness: 0.85 }),
+    ground: ground({ map: t.grass, roughness: 1, ...nm(t.grass_n, 0.7) }, 0.09, 0.5),
+    asphalt: ground({ color: new THREE.Color(2.5, 2.42, 2.3), map: t.asphalt, roughness: 0.88, ...nm(t.asphalt_n, 0.9) }, 0.17, 0.5),
+    walk: ground({ map: t.paving, roughness: 0.82, ...nm(t.paving_n, 1) }, 0.3, 0.36),
     mark: std({ roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-    grass: std({ map: grass, roughness: 1 }),
+    grass: ground({ color: new THREE.Color(1.25, 1.2, 1.1), map: t.grass, roughness: 1, ...nm(t.grass_n, 0.8) }, 0.2, 0.5),
     water: std({ roughness: 0.08, metalness: 0.35, envMapIntensity: 1.3 }),
-    solid: wallMaterial(plasterTex()),
+    solid: wallMaterial(t, relief),
     glass: glassMaterial(),
-    detail: std({ roughness: 0.7 }),
+    detail: std({ map: t.concrete, roughness: 0.75 }),
   };
 }
 

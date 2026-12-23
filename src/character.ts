@@ -1,7 +1,8 @@
-// Odam: skelet animatsiyalari (yurish, yugurish, sakrash, yiqilish) tezlik va holatga qarab aralashtiriladi
+// Odam: tezlik va holatga qarab pozalar silliq aralashadi (yurish, yugurish, sakrash, musht, o'tirish, engashish, yiqilish)
 import * as THREE from 'three';
-import { BONES, Clip, CLIPS, HairStyle, Legs, makeSkeleton, Part, personGeometry } from './person';
-import { clamp, damp } from './util';
+import { applyPose, blend, C, COWER, crouch, DROP, Gait, gaitPose, idlePose, LAND, LIE, Pose, pose, punchPose, RISE, SIT, STRIDE } from './motion';
+import { HairStyle, Legs, makeSkeleton, Part, personGeometry } from './person';
+import { angleDiff, clamp, damp } from './util';
 
 export interface HumanoidLook {
   woman?: boolean;
@@ -16,54 +17,44 @@ export interface HumanoidLook {
   sleeves?: 'long' | 'short';
   legs?: Legs;
   backpack?: number; // sumka rangi
+  gait?: Partial<Gait>;
+  phone?: boolean; // telefonga qarab yuradi
 }
-export type Pose = 'none' | 'jump' | 'scared' | 'down';
+export type State = 'none' | 'jump' | 'scared' | 'down' | 'sit' | 'crouch';
 
 const MODEL_HEIGHT = 1.79;
-const NAMES = Object.keys(CLIPS) as Clip[];
-
-/** Bir qadam siklida bosib o'tiladigan masofa: oyoq yerda sirpanmasligi uchun animatsiyadan o'lchanadi. */
-function strideOf(name: Clip): number {
-  const o = new THREE.Group(), sk = makeSkeleton(), foot = sk.bones[BONES.findIndex((b) => b.name === 'FootL')], v = new THREE.Vector3();
-  o.add(sk.bones[0]);
-  const mixer = new THREE.AnimationMixer(o);
-  mixer.clipAction(CLIPS[name]).play();
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < 24; i++) {
-    mixer.setTime((i / 24) * CLIPS[name].duration);
-    o.updateMatrixWorld(true);
-    v.setFromMatrixPosition(foot.matrixWorld);
-    lo = Math.min(lo, v.z);
-    hi = Math.max(hi, v.z);
-  }
-  return (hi - lo) * 2;
-}
-const STRIDE = { walk: strideOf('Walking'), run: strideOf('Running') * 1.9 }; // yugurishda uchish bosqichi bor
-
 const MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide, envMapIntensity: 0.8 });
+const smooth = (x: number): number => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
+const gait = pose(), extra = pose(), out = pose(); // umumiy ish buferlari
+
+export const PUNCH_TIME = 0.52; // bitta zarba davomiyligi
+export const PUNCH_HIT = 0.2; // zarba nishonga tegadigan lahza
 
 export class Humanoid {
   readonly root = new THREE.Group();
-  private readonly body: THREE.Object3D;
+  readonly head: THREE.Object3D;
   private readonly mesh: THREE.SkinnedMesh;
-  private readonly bones: Record<string, THREE.Object3D> = {};
-  private readonly mixer: THREE.AnimationMixer;
-  private readonly act: Record<Clip, THREE.AnimationAction>;
   private readonly tall: number;
+  private readonly gait: Gait;
+  private readonly phone: boolean;
+  private readonly step: number; // yubkada qadam qisqaroq
   private phase = Math.random();
+  private clock = Math.random() * 60;
   private speed = 0;
-  private w: Record<'jump' | 'land' | 'down' | 'up' | 'scared' | 'wave', number> = { jump: 0, land: 0, down: 0, up: 0, scared: 0, wave: 0 };
+  private lean = 0; // tezlanishda oldinga, to'xtashda orqaga og'ish
+  private bank = 0; // burilishda ichkariga og'ish
+  private facing = NaN;
+  private turning = 0;
+  private readonly w = { jump: 0, land: 0, down: 0, sit: 0, scared: 0, crouch: 0, wave: 0, phone: 0, punch: 0 };
   private air = 0;
-  private landing = 0;
-  private fall = 0;
-  private rise = 0;
+  private punchT = 9;
+  private punchSide = 1;
   private waving = 0;
   private look = 0;
   private lag = 0;
-  private readonly q = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
 
   constructor(look: HumanoidLook) {
-    const src = personGeometry({ woman: !!look.woman, hair: look.hairStyle ?? 'short', sleeves: look.sleeves ?? 'short', legs: look.legs ?? 'pants', backpack: look.backpack !== undefined });
+    const src = personGeometry({ woman: !!look.woman, hair: look.hairStyle ?? 'short', sleeves: look.sleeves ?? 'short', legs: look.legs ?? 'pants', backpack: look.backpack !== undefined, phone: !!look.phone });
     const g = new THREE.BufferGeometry();
     g.setIndex(src.index);
     for (const n of ['position', 'normal', 'skinIndex', 'skinWeight']) g.setAttribute(n, src.getAttribute(n));
@@ -78,25 +69,19 @@ export class Humanoid {
     for (let i = 0; i < part.count; i++) col.set(pal[part.getX(i)], i * 3);
     g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
     const skeleton = makeSkeleton();
-    for (const b of skeleton.bones) this.bones[b.name] = b;
+    this.head = skeleton.bones.find((b) => b.name === 'Head')!;
     this.mesh = new THREE.SkinnedMesh(g, MAT);
     this.mesh.add(skeleton.bones[0]);
     this.mesh.bind(skeleton);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6); // har kadrda qayta hisoblanmaydi
-    this.body = this.mesh;
     this.tall = (look.height ?? 1.8) / MODEL_HEIGHT;
+    this.gait = { arms: 1, sway: look.woman ? 1.5 : 1, lean: 0, toes: 6, ...look.gait };
+    this.phone = !!look.phone;
+    this.step = look.legs === 'skirt' ? 0.86 : 1;
     const b = look.build ?? 1;
-    this.body.scale.set(this.tall * b, this.tall, this.tall * b);
-    this.root.add(this.body);
-    this.mixer = new THREE.AnimationMixer(this.body);
-    this.act = Object.fromEntries(NAMES.map((n) => {
-      const a = this.mixer.clipAction(CLIPS[n]);
-      a.play();
-      a.paused = true; // vaqt qo'lda boshqariladi: yurish va yugurish fazasi mos tushadi
-      a.setEffectiveWeight(n === 'Idle' ? 1 : 0);
-      return [n, a];
-    })) as Humanoid['act'];
+    this.mesh.scale.set(this.tall * b, this.tall, this.tall * b);
+    this.root.add(this.mesh);
   }
 
   setShadow(on: boolean): void {
@@ -105,67 +90,96 @@ export class Humanoid {
   wave(): void {
     this.waving = 2.2;
   }
-
-  /** Suyakni tanaga nisbatan o'q atrofida buradi (suyakning o'z o'qlaridan qat'i nazar). */
-  private turn(name: string, axis: THREE.Vector3, angle: number): void {
-    const b = this.bones[name];
-    if (!b || Math.abs(angle) < 0.004) return;
-    const [p, r, t] = this.q;
-    p.identity();
-    for (let o = b.parent; o && o !== this.body; o = o.parent) p.premultiply(o.quaternion);
-    r.setFromAxisAngle(axis, angle).multiply(p);
-    b.quaternion.premultiply(t.copy(p).invert().multiply(r));
+  /** O'tirgan yoki yotgan: turib olmaguncha yurolmaydi. */
+  get seated(): boolean {
+    return this.w.sit > 0.3 || this.w.down > 0.2;
+  }
+  /** Musht: har safar qo'l almashadi. Oldingi zarba tugamagan bo'lsa false. */
+  punch(): boolean {
+    if (this.punchT < PUNCH_TIME * 0.72) return false;
+    this.punchT = 0;
+    this.punchSide = 1 - this.punchSide;
+    return true;
   }
 
   /**
    * speed (m/s) bo'yicha turish, yurish va yugurish aralashadi. lookAt — boshning burilishi (radian).
-   * step > 0 bo'lsa animatsiya shu oraliqda bir yangilanadi (uzoqdagi piyodalar protsessorni band qilmaydi).
+   * step > 0 bo'lsa poza shu oraliqda bir yangilanadi (uzoqdagi piyodalar protsessorni band qilmaydi).
    */
-  update(dt: number, speed: number, pose: Pose = 'none', lookAt = 0, step = 0): void {
+  update(dt: number, speed: number, state: State = 'none', lookAt = 0, step = 0): void {
     this.lag += dt;
-    if (this.lag < step) return;
-    const d = this.lag, { act, w } = this, D = (n: Clip) => CLIPS[n].duration;
+    if (this.lag < step || dt <= 0) return;
+    const d = this.lag, { w, root } = this;
     this.lag = 0;
-    this.speed += (speed - this.speed) * damp(12, d);
-    const v = this.speed / this.tall;
-    const run = clamp((v - 2.2) / 2.2, 0, 1), move = clamp(v / 0.7, 0, 1);
-    const stride = STRIDE.walk + (STRIDE.run - STRIDE.walk) * run;
-    this.phase = (this.phase + clamp(v / stride, 0, 2.3) * d) % 1;
+    const before = this.speed;
+    this.speed += (speed - this.speed) * damp(14, d);
+    const v = this.speed / this.tall, acc = clamp((this.speed - before) / d, -14, 14);
+    const spin = Number.isNaN(this.facing) ? 0 : clamp(angleDiff(this.facing, root.rotation.y) / d, -8, 8);
+    this.facing = root.rotation.y;
+    this.turning += (Math.abs(spin) - this.turning) * damp(9, d);
+    this.lean += (acc * (acc > 0 ? 0.9 : 0.7) - this.lean) * damp(7, d);
+    this.bank += (clamp(spin * this.speed * 0.55, -13, 13) - this.bank) * damp(7, d);
 
     const ease = (k: keyof typeof w, on: boolean, rate: number) => { w[k] += ((on ? 1 : 0) - w[k]) * damp(rate, d); if (w[k] < 0.004) w[k] = 0; };
-    if (pose === 'jump') { this.air += d; this.landing = 0.3; } else { this.air = 0; this.landing -= d; }
-    if (pose === 'down') { this.fall += d; this.rise = D('GettingUp'); } else { if (w.down < 0.01) this.fall = 0; this.rise -= d * 2; }
+    const linear = (k: keyof typeof w, on: boolean, secs: number) => { w[k] = clamp(w[k] + (on ? d : -d) / secs, 0, 1); };
+    const jump = state === 'jump';
+    if (jump) { this.air += d; w.land = this.air > 0.25 ? 1 : 0; } else { this.air = 0; w.land = Math.max(0, w.land - d * (v > 2 ? 5.5 : 3)); }
     this.waving -= d;
-    ease('jump', pose === 'jump', 16);
-    ease('land', pose !== 'jump' && this.landing > 0 && v < 3, 18);
-    ease('down', pose === 'down', 11);
-    ease('up', pose !== 'down' && this.rise > 0, 14);
-    ease('scared', pose === 'scared', 10);
-    ease('wave', this.waving > 0, 9);
+    this.punchT += d;
+    this.clock += d;
+    ease('jump', jump, 15);
+    linear('down', state === 'down', state === 'down' ? 0.5 : 0.75);
+    linear('sit', state === 'sit' || (state !== 'down' && w.down > 0.25), state === 'sit' ? 0.85 : 0.6); // yotgan odam avval o'tiradi, keyin turadi
+    ease('scared', state === 'scared', 9);
+    ease('crouch', state === 'crouch', 9);
+    ease('wave', this.waving > 0, 8);
+    ease('phone', this.phone && state === 'none' && v < 2.2 && w.down + w.sit === 0, 4);
+    ease('punch', this.punchT < PUNCH_TIME, 20);
 
-    const special = Math.min(1, w.jump + w.land + w.down + w.up), k = special / Math.max(1e-6, w.jump + w.land + w.down + w.up), free = 1 - special;
-    const set = (n: Clip, weight: number, time: number) => { act[n].enabled = weight > 0.003; act[n].setEffectiveWeight(weight); act[n].time = time; };
-    act.Idle.time = (act.Idle.time + d) % D('Idle');
-    set('Idle', free * (1 - move), act.Idle.time);
-    set('Walking', free * move * (1 - run), this.phase * D('Walking'));
-    set('Running', free * move * run, this.phase * D('Running'));
-    set('Jumping', w.jump * k, Math.min(D('Jumping') - 0.01, 0.2 + this.air * 0.9));
-    set('Landing', w.land * k, clamp(0.3 - this.landing, 0, 0.3) * 1.6);
-    set('LyingDown', w.down * k, Math.min(D('LyingDown') - 0.01, this.fall * 2.4));
-    set('GettingUp', w.up * k, clamp(D('GettingUp') - this.rise, 0, D('GettingUp') - 0.01));
-    this.mixer.update(0);
+    // joyida burilganda ham oyoqlar mayda qadam tashlaydi
+    const shuffle = clamp(this.turning * 0.35 - 0.25, 0, 0.5) * (1 - clamp(v, 0, 1));
+    const run = smooth((v - 2) / 2.4) * (1 - w.crouch), move = smooth(Math.max(v / 0.6, shuffle * 1.6));
+    const amp = clamp(run > 0.5 ? 0.62 + v * 0.06 : 0.55 + v * 0.3, 0.45, 1.06) * (shuffle > 0 && v < 0.5 ? 0.6 : 1) * this.step;
+    const stride = (STRIDE.walk + (STRIDE.run - STRIDE.walk) * run) * amp * (1 - 0.25 * w.crouch);
+    this.phase = (this.phase + clamp(Math.max(v, shuffle * 1.3) / stride, 0, 2.4) * d) % 1;
 
-    this.look += (lookAt - this.look) * damp(6, d);
-    this.turn('Neck', UP, this.look * 0.35);
-    this.turn('Head', UP, this.look * 0.6);
-    if (w.scared) { // qo'llarini ko'taradi
-      for (const s of ['L', 'R']) { this.turn(`UpperArm${s}`, RIGHT, -1.0 * w.scared); this.turn(`ForeArm${s}`, RIGHT, -1.35 * w.scared); }
-      this.turn('Spine', RIGHT, -0.1 * w.scared);
+    idlePose(out, this.clock, this.gait);
+    if (move > 0) { gaitPose(gait, this.phase, run, amp, this.gait); blend(out, gait, move); }
+    crouch(out, w.crouch);
+    if (w.phone) { // telefon o'ng qo'lda
+      const k = w.phone;
+      out[C.ArmR] += (24 - out[C.ArmR]) * k; out[C.ElbR] += (92 - out[C.ElbR]) * k; out[C.TwR] += (34 - out[C.TwR]) * k; out[C.HdP] += 20 * k;
+    }
+    if (w.scared) { // yugurayotganda faqat qo'llar biroz ko'tariladi, turganda to'liq himoyalanadi
+      blend(out, COWER, w.scared * (1 - move), 0, C.ArmL);
+      blend(out, COWER, w.scared * (1 - 0.75 * move), C.ArmL, C.X);
+    }
+    if (w.punch) {
+      const t = this.punchT / PUNCH_TIME; // tortish -> zarba -> qaytish
+      punchPose(extra, this.punchSide, t < 0.18 ? -0.3 * smooth(t / 0.18) : t < 0.4 ? -0.3 + 1.3 * smooth((t - 0.18) / 0.2) : 1 - smooth((t - 0.46) / 0.5));
+      blend(out, extra, w.punch * (1 - move), 0, C.ArmL);
+      blend(out, extra, w.punch, C.ArmL);
     }
     if (w.wave) {
-      this.turn('UpperArmR', FRONT, -2.1 * w.wave);
-      this.turn('ForeArmR', FRONT, (-0.55 + Math.sin(this.waving * 11) * 0.42) * w.wave);
+      const k = w.wave;
+      out[C.OutR] += (92 - out[C.OutR]) * k; out[C.ArmR] += (6 - out[C.ArmR]) * k; out[C.TwR] += (-90 - out[C.TwR]) * k;
+      out[C.ElbR] += (88 + Math.sin(this.waving * 11) * 24 - out[C.ElbR]) * k;
     }
+    if (w.land && !jump) blend(out, LAND, smooth(w.land) * (1 - 0.72 * move) * 0.8);
+    if (w.jump) { extra.set(RISE); blend(extra, DROP, smooth((this.air - 0.22) / 0.3)); blend(out, extra, w.jump); }
+    if (w.sit) {
+      const k = smooth(w.sit), mid = Math.sin(k * Math.PI);
+      blend(out, SIT, k);
+      // o'rtada qo'l bilan yerga tayanadi, gavda oldinga egiladi
+      out[C.ArmR] -= 62 * mid; out[C.OutR] += 14 * mid; out[C.ChP] += 20 * mid; out[C.PelP] += 16 * mid;
+    }
+    if (w.down) blend(out, LIE, smooth(w.down));
+    out[C.HdY] += (this.look * 180) / Math.PI;
+    this.look += (lookAt * 0.8 * (1 - w.down) - this.look) * damp(6, d);
+
+    applyPose(this.mesh.skeleton.bones, out, this.phase, run * move * (1 - Math.max(w.jump, w.sit, w.down, w.land * 0.7)), Math.max(w.punch, run * move * 0.75));
+    const up = 1 - Math.max(w.sit, w.down);
+    this.mesh.rotation.set((this.lean * up * Math.PI) / 180, 0, (-this.bank * up * Math.PI) / 180);
   }
 }
-const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(1, 0, 0), FRONT = new THREE.Vector3(0, 0, 1);
+export type { Pose };

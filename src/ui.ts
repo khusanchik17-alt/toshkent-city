@@ -17,21 +17,21 @@ export const QUALITY: Record<Quality, QualitySpec> = {
   high: { ratio: 2, shadow: 2048, range: 75, far: 1000, detail: 180, props: 190, lod: 85, people: 130, cars: 380, carLod: 110, nCars: 34, nWalk: 44 },
 };
 
-const get = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
-const set = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* xotira yopiq bo'lishi mumkin */ } };
+export const stored = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+export const keep = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* xotira yopiq bo'lishi mumkin */ } };
 
 export function savedQuality(mobile: boolean): Quality {
-  const q = get('tc-quality');
+  const q = stored('tc-quality');
   if (q && q in QUALITY) return q as Quality;
   // kuchsiz telefonlarda past sozlamadan boshlanadi
   const mem = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
   return !mobile ? 'high' : mem <= 3 || navigator.hardwareConcurrency <= 4 ? 'low' : 'medium';
 }
 export function savedMap(): MapId {
-  const m = new URLSearchParams(location.search).get('map') ?? get('tc-map');
+  const m = new URLSearchParams(location.search).get('map') ?? stored('tc-map');
   return m && m in MAPS ? (m as MapId) : 'center';
 }
-export const savedSteer = (): SteerMode => (get('tc-steer') === 'buttons' ? 'buttons' : 'wheel');
+export const savedSteer = (): SteerMode => (stored('tc-steer') === 'buttons' ? 'buttons' : 'wheel');
 
 export async function goFullscreen(on = true): Promise<void> {
   try {
@@ -42,7 +42,7 @@ export async function goFullscreen(on = true): Promise<void> {
 }
 /** Tanlangan xarita bilan sahifani qayta ochadi. */
 function switchMap(id: string): void {
-  set('tc-map', id);
+  keep('tc-map', id);
   const u = new URL(location.href);
   u.searchParams.delete('map');
   location.replace(u);
@@ -80,9 +80,11 @@ export function setupUI(h: UIHooks) {
   const menu = add(`<div id="menu" hidden><h2>PAUZA</h2><button data-a="resume" class="main">▶ Davom etish</button>
     <div>Grafika <button data-q="low">Past</button><button data-q="medium">O‘rta</button><button data-q="high">Yuqori</button></div>
     <div>Xarita ${maps}</div>
+    ${window.self !== window.top ? '<div><a data-a="tab" target="_blank" rel="noopener">⛶ Alohida oynada ochish (to‘liq ekran)</a></div>' : ''}
     ${isTouchDevice ? '<div>Boshqaruv <button data-s="wheel">Rul</button><button data-s="buttons">◀ ▶</button></div>' : ''}
     <div><button data-a="fps">FPS ko‘rsatish</button>${canFull ? '<button data-a="full">To‘liq ekran</button>' : ''}<button data-a="restart">↻ Qayta boshlash</button></div>
     <small>Mashina va piyodalar soni qayta boshlangandan keyin o‘zgaradi.</small></div>`);
+  menu.querySelector('a')?.setAttribute('href', location.href);
   const hp = document.querySelector('#hp i') as HTMLElement;
   const fps = add('<div id="fps" hidden></div>');
   const mark = (attr: string, v: string) => menu.querySelectorAll<HTMLElement>(`[data-${attr}]`).forEach((b) => b.classList.toggle('on', b.dataset[attr] === v));
@@ -98,8 +100,8 @@ export function setupUI(h: UIHooks) {
     const b = (e.target as HTMLElement).closest('button');
     if (!b) return;
     const { q, a, s, map } = b.dataset;
-    if (q) { mark('q', q); set('tc-quality', q); h.onQuality(q as Quality); }
-    else if (s) { mark('s', s); set('tc-steer', s); h.onSteer(s as SteerMode); }
+    if (q) { mark('q', q); keep('tc-quality', q); h.onQuality(q as Quality); }
+    else if (s) { mark('s', s); keep('tc-steer', s); h.onSteer(s as SteerMode); }
     else if (map) { if (map !== h.map) switchMap(map); }
     else if (a === 'resume') pause(false);
     else if (a === 'restart') location.reload();
