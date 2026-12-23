@@ -8,73 +8,75 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Toshkent City — ochiq dunyo 3D o‘yini</title>
     <style>
-      :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
-        --map: clamp(96px, 27vmin, 200px); --b: clamp(52px, 16.5vmin, 84px); }
-      html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #0b0f16; color: #fff;
-        font-family: "Trebuchet MS", Arial, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-      body { touch-action: none; -webkit-tap-highlight-color: transparent; }
+      /* --vw, --vh, --b (tugma), --map, --k, --f o'lchamlarini src/screen.ts hisoblaydi */
+      :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }
+      html { height: 100%; overflow: hidden; background: #0b0f16; }
+      body { --vw: 100vw; --vh: 100vh; --b: 60px; --map: 130px; --k: 44px; --f: 18px;
+        position: fixed; left: 0; top: 0; width: var(--vw); height: var(--vh); margin: 0; overflow: hidden; overscroll-behavior: none; background: #0b0f16; color: #fff;
+        font-family: "Trebuchet MS", Arial, sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+      /* telefon tik ushlangan: butun o'yin yotiq holatga buriladi */
+      body.rot { transform-origin: 0 0; transform: translateX(var(--vh)) rotate(90deg);
+        --sl: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-bottom, 0px); --st: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-left, 0px); }
       button { font-family: inherit; }
-      #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-      #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 1px 1px 3px #000; }
-      #minimap { position: absolute; left: calc(12px + var(--sl)); top: calc(10px + var(--st)); width: var(--map); height: var(--map); box-sizing: border-box; border: 2px solid #0008; border-radius: 10px; background: #1c1f24; }
-      #hp { position: absolute; left: calc(12px + var(--sl)); top: calc(14px + var(--st) + var(--map)); width: var(--map); height: 7px; border-radius: 4px; overflow: hidden; background: #0009; }
+      #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+      #hud { position: absolute; inset: 0; pointer-events: none; text-shadow: 1px 1px 3px #000; }
+      #minimap { position: absolute; left: calc(12px + var(--sl)); top: calc(8px + var(--st)); width: var(--map); height: var(--map); box-sizing: border-box; border: 2px solid #0008; border-radius: 10px; background: #1c1f24; pointer-events: auto; touch-action: none; }
+      #minimap.big { left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(var(--vh) - 20px); height: calc(var(--vh) - 20px); z-index: 5; border-color: #ffb27a; }
+      #hp { position: absolute; left: calc(12px + var(--sl)); top: calc(12px + var(--st) + var(--map)); width: var(--map); height: 6px; border-radius: 4px; overflow: hidden; background: #0009; }
       #hp i { display: block; height: 100%; width: 100%; background: #4ade5b; }
-      #loc { position: absolute; left: calc(12px + var(--sl)); top: calc(26px + var(--st) + var(--map)); font-size: 14px; }
-      #money { position: absolute; top: calc(12px + var(--st)); right: calc(18px + var(--sr)); font-size: 26px; font-weight: bold; color: #7cfc7c; letter-spacing: 1px; }
-      #stars { position: absolute; top: calc(44px + var(--st)); right: calc(18px + var(--sr)); font-size: 20px; color: #aaa; }
+      #loc { position: absolute; left: calc(22px + var(--sl) + var(--map)); top: calc(9px + var(--st)); max-width: calc(var(--vw) * .5 - var(--map) - 34px - var(--k) * 1.2); font-size: calc(var(--f) * .74); line-height: 1.3; white-space: pre-line; }
+      #money { position: absolute; top: calc(7px + var(--st)); right: calc(16px + var(--sr)); font-size: calc(var(--f) * 1.05); line-height: 1.1; font-weight: bold; color: #7cfc7c; letter-spacing: 1px; }
+      #stars { position: absolute; top: calc(9px + var(--f) * 1.15 + var(--st)); right: calc(16px + var(--sr)); font-size: calc(var(--f) * .8); line-height: 1.1; color: #ccc; }
       #speed { position: absolute; right: calc(22px + var(--sr)); bottom: calc(20px + var(--sb)); width: 150px; height: 150px; }
       #speed[hidden] { display: none; }
-      #prompt { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 6px; background: #0007; white-space: nowrap; font-size: 17px; opacity: 0; transition: opacity .2s; }
-      #help { position: absolute; left: calc(12px + var(--sl)); bottom: 14px; font-size: 13px; color: #eee; line-height: 1.5; }
-      #bar { position: fixed; top: calc(8px + var(--st)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
-      #bar button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: #0007; color: #fff; font-size: 20px; }
+      #prompt { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); padding: 5px 14px; border-radius: 6px; background: #0008; white-space: nowrap; font-size: 17px; opacity: 0; transition: opacity .2s; }
+      #help { position: absolute; left: calc(12px + var(--sl)); bottom: 12px; font-size: 13px; color: #eee; line-height: 1.5; }
+      #bar { position: absolute; top: calc(6px + var(--st)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+      #bar button { width: var(--k); height: var(--k); padding: 0; border: 0; border-radius: 10px; background: #0007; color: #fff; font-size: calc(var(--k) * .45); }
       .ico { display: block; width: 1.5em; height: 1.5em; margin: auto; fill: currentColor; pointer-events: none; }
-      #fps { position: fixed; top: calc(56px + var(--st)); left: 50%; transform: translateX(-50%); font: 12px monospace; background: #0008; padding: 2px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
-      #menu { position: fixed; inset: 0; z-index: 20; background: #0009; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; overflow: auto; }
+      #fps { position: absolute; top: calc(var(--k) + 40px + var(--st)); left: 50%; transform: translateX(-50%); font: 12px monospace; background: #0008; padding: 2px 8px; border-radius: 4px; pointer-events: none; white-space: nowrap; }
+      #menu { position: absolute; inset: 0; z-index: 20; background: #0009; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; text-align: center; overflow: auto; touch-action: pan-x pan-y; padding: 6px 0; box-sizing: border-box; }
       #menu[hidden], #fps[hidden] { display: none; }
       #menu h2 { margin: 0; letter-spacing: 4px; }
       #menu div { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
       #menu small { color: #cbd2da; padding: 0 12px; }
+      #menu a { color: #ffb27a; font-size: 16px; padding: 6px; }
       #menu button, #maps button { min-height: 44px; padding: 8px 16px; border: 1px solid #fff4; border-radius: 8px; background: #1c222bcc; color: #fff; font-size: 16px; }
       #menu button.on, #maps button.on, #menu .main { background: #ffb27a; border-color: #ffb27a; color: #1a1a1a; font-weight: bold; }
-      #start { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; cursor: pointer;
+      #start { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: safe center; text-align: center; cursor: pointer; overflow: auto;
         background: linear-gradient(#0b1424cc, #0b142455 45%, #0b1424cc); text-shadow: 1px 1px 4px #000; }
-      #start h1 { font-size: clamp(30px, 9vmin, 60px); letter-spacing: 5px; margin: 0 0 8px; }
+      #start h1 { font-size: clamp(22px, calc(var(--vh) * .1), 60px); letter-spacing: 5px; margin: 0 0 8px; }
       #start p { max-width: 620px; line-height: 1.5; color: #e2e6ea; margin: 4px 14px; }
       #maps { display: flex; gap: 10px; margin: 14px 0 4px; }
       #maps button { text-shadow: none; }
       #start .btn { margin-top: 14px; min-width: 200px; padding: 14px 34px; font-size: 20px; font-weight: bold; background: linear-gradient(90deg, #ffb27a var(--p, 100%), #8a6b55 var(--p, 100%)); color: #1a1a1a; border-radius: 8px; text-shadow: none; box-sizing: border-box; }
       #start .err { color: #ffb4a8; }
 
+      #touch { position: absolute; inset: 0; pointer-events: none; }
       #touch button, #stick, #wheel { pointer-events: auto; touch-action: none; }
-      #touch button, #stick { border: 2px solid #fff7; background: #0006; color: #fff; font-weight: bold; border-radius: 50%; }
-      #touch button { width: var(--b); height: var(--b); padding: 0; font-size: calc(var(--b) * .165); line-height: 1.15; }
-      #touch button small { display: block; font-size: calc(var(--b) * .15); }
-      #touch #bAct, #touch #bOut { font-size: calc(var(--b) * .32); }
-      #touch .on { background: #ffb27acc; }
-      #touch .ready { border-color: #7cfc7c; box-shadow: 0 0 14px #7cfc7c; }
-      #stick { position: fixed; left: calc(20px + var(--sl)); bottom: calc(20px + var(--sb)); width: calc(var(--b) * 2); height: calc(var(--b) * 2); }
+      #touch button, #stick { position: absolute; box-sizing: border-box; border: 2px solid #ffffff6b; background: #0b0f1680; color: #fff; font-weight: bold; border-radius: 50%; }
+      #touch button { --d: calc(var(--s, 1) * var(--b)); width: var(--d); height: var(--d); padding: 0; bottom: calc(12px + var(--sb) + var(--y) * var(--b)); font-size: calc(var(--d) * .3); line-height: 1; }
+      #touch .k { right: calc(14px + var(--sr) + var(--x) * var(--b)); }
+      #touch .arrows button { left: calc(14px + var(--sl) + var(--x) * var(--b)); }
+      #touch button small { display: block; margin-top: 1px; font-size: max(7px, calc(var(--d) * .135)); letter-spacing: -.2px; pointer-events: none; }
+      #touch .on { background: #ffb27acc; border-color: #fff; }
+      #touch .active { background: #ffb27a88; border-color: #ffb27a; }
+      #touch .ready { border-color: #7cfc7c; box-shadow: 0 0 14px #7cfc7c; background: #1f6b2f99; }
+      #bPunch { border-color: #ff8f7a99 !important; } #bGas { border-color: #7cfc7c99 !important; } #bBrake { border-color: #ff8f7a99 !important; }
+      #stick { left: calc(14px + var(--sl)); bottom: calc(12px + var(--sb)); width: calc(var(--b) * 2.4); height: calc(var(--b) * 2.4); }
       #knob { position: absolute; left: 30%; top: 30%; width: 40%; height: 40%; border-radius: 50%; background: #fffb; pointer-events: none; }
-      #wheel { position: fixed; left: calc(18px + var(--sl)); bottom: calc(14px + var(--sb)); width: calc(var(--b) * 2.25); height: calc(var(--b) * 2.25); border-radius: 50%; }
+      #wheel { position: absolute; left: calc(14px + var(--sl)); bottom: calc(12px + var(--sb)); width: calc(var(--b) * 2.55); height: calc(var(--b) * 2.55); border-radius: 50%; }
       #wheel svg { display: block; width: 100%; height: 100%; pointer-events: none; }
       #touch #wheel.on { background: none; }
-      .pad { position: fixed; bottom: calc(18px + var(--sb)); gap: 10px; }
-      .pad.l { display: flex; left: calc(18px + var(--sl)); }
-      .pad.r { display: grid; grid-template-columns: auto auto; justify-items: end; align-items: end; right: calc(18px + var(--sr)); }
-      .pad.r button:first-child { grid-column: 2; }
-      #touch .big { width: calc(var(--b) * 1.2); height: calc(var(--b) * 1.2); }
       #touch[data-mode="foot"] .car, #touch[data-mode="car"] .foot, #touch[data-steer="wheel"] .arrows, #touch[data-steer="buttons"] .wheel { display: none; }
-      body.touch #help { display: none; }
-      body.touch #prompt { bottom: auto; top: calc(62px + var(--st)); font-size: 14px; }
-      body.touch #money { font-size: 18px; }
-      body.touch #stars { font-size: 14px; top: calc(34px + var(--st)); }
-      body.touch #speed { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(8px + var(--sb)); width: clamp(84px, 25vmin, 130px); height: clamp(84px, 25vmin, 130px); }
-      @media (max-height: 500px) { #start p { font-size: 13px; } #start .btn { margin-top: 8px; padding: 10px 28px; } #menu { gap: 8px; } }
-      @media (orientation: portrait) {
-        #loc { font-size: 12px; }
-        body.touch #speed { bottom: calc(var(--b) * 2.6 + 30px + var(--sb)); }
-        #money { font-size: 18px; } #stars { font-size: 14px; }
-      }
+      .mapbig #touch, .mapbig #bar, .mapbig #speed { opacity: 0; }
+      .mapbig #touch *, .mapbig #bar * { pointer-events: none !important; }
+      body.touch #help, body:not(.playing) #touch, body:not(.playing) #bar, body:not(.playing) #help { display: none; }
+      body.touch #prompt { bottom: auto; top: calc(var(--k) + 12px + var(--st)); font-size: calc(var(--f) * .74); padding: 3px 10px; }
+      body.touch #speed { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(6px + var(--sb)); width: calc(var(--b) * 1.9); height: calc(var(--b) * 1.9); }
+      body.low #start p { font-size: 13px; margin: 2px 14px; } body.low #start .btn { margin-top: 8px; padding: 9px 28px; } body.low #maps { margin: 8px 0 2px; }
+      body.low #menu { gap: 7px; } body.low #menu button, body.low #maps button { min-height: 38px; padding: 5px 13px; font-size: 14px; } body.low #menu h2 { font-size: 18px; }
+      body.tiny #start p:not(.err) { display: none; }
     </style>
   </head>
   <body>
@@ -87,13 +89,13 @@
       <div id="stars">☆☆☆☆☆</div>
       <canvas id="speed" width="220" height="220" hidden></canvas>
       <div id="prompt"></div>
-      <div id="help">WASD — yurish · Shift — yugurish · Space — sakrash / qo‘l tormozi<br />
-        E — mashinaga o‘tirish/tushish · Sichqoncha — kamera · G‘ildirak — masofa · P — pauza</div>
+      <div id="help">WASD — yurish · Shift — yugurish · Space — sakrash / qo‘l tormozi · F — musht · C — engashish · X — o‘tirish · G — salom<br />
+        E — mashina · H — signal · L — chiroq · V — kamera turi · M — xarita · Sichqoncha — qarash · P — pauza</div>
     </div>
     <div id="start">
       <h1>TOSHKENT CITY</h1>
       <p>Ochiq dunyoda erkin harakat qiling: shahar ko‘chalari, trafik va piyodalar.</p>
-      <p id="how">Boshqaruv: WASD, Shift, Space, E, sichqoncha.</p>
+      <p id="how">Boshqaruv: WASD, Shift, Space, sichqoncha; F — musht, X — o‘tirish, C — engashish, E — mashina.</p>
       <div id="maps"></div>
       <div class="btn">Yuklanmoqda…</div>
       <noscript><p class="err">O‘yin uchun JavaScript yoqilgan bo‘lishi kerak.</p></noscript>

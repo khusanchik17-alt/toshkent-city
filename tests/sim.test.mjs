@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { addParked, circles, createWorld, recycle, resume, scare, signalState, step } from '../src/sim.ts';
+import { addParked, bump, circles, createWorld, honk, recycle, resume, scare, signalState, step } from '../src/sim.ts';
 import { mulberry32, ColliderGrid, resolveCircle } from '../src/util.ts';
 
 function cityOf(name) {
@@ -80,6 +80,32 @@ for (const [name, nCars, area] of [['center', 28, undefined], ['tashkent', 34, {
     for (const c of w.cars) for (const q of circles(c)) assert.ok(!walls.some((b) => q.x > b[0] - 0.9 && q.x < b[1] + 0.9 && q.z > b[2] - 0.9 && q.z < b[3] + 0.9));
   });
 }
+
+test('piyoda silliq harakat qiladi: tezlik va yo\'nalish sakramaydi', () => {
+  const city = cityOf('center'), w = createWorld(city.net, mulberry32(4), SPECS, 10, 20), dt = 1 / 30;
+  for (let n = 0; n < 9000; n++) {
+    const old = w.walkers.map((p) => [p.v, p.h]);
+    step(w, dt);
+    w.walkers.forEach((p, i) => {
+      assert.ok(Math.abs(p.v - old[i][0]) <= 9.1 * dt, 'tezlik sakradi');
+      const turn = Math.abs(Math.atan2(Math.sin(p.h - old[i][1]), Math.cos(p.h - old[i][1])));
+      assert.ok(turn <= 7.6 * dt, 'yo\'nalish sakradi');
+    });
+  }
+});
+
+test('signal va musht', () => {
+  const city = cityOf('center'), w = createWorld(city.net, mulberry32(3), SPECS, 0, 1), p = w.walkers[0];
+  honk(w, { x: p.x - 8, z: p.z, h: Math.PI / 2 });
+  assert.ok(p.panic > 0);
+  const x = p.x;
+  bump(p, { x: p.x - 1, z: p.z }, true);
+  assert.equal(p.state, 'down');
+  for (let n = 0; n < 60; n++) step(w, 1 / 30);
+  assert.ok(Math.abs(p.x - x) > 0.3 || p.a === p.pa, 'zarba itaradi');
+  for (let n = 0; n < 60; n++) step(w, 1 / 30);
+  assert.equal(p.state === 'down', false);
+});
 
 test('piyoda xavfdan qochadi', () => {
   const city = cityOf('center');

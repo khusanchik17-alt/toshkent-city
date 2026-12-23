@@ -182,8 +182,8 @@ function carMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf < 0.5 ? 0.7 : vSurf < 1.5 ? 0.28 : 0.08;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf < 0.5 ? 0.15 : vSurf < 1.5 ? 0.35 : vSurf < 2.5 ? 0.6 : 0.1;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        if (vSurf > 3.5) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (uNight * 0.7 + vBrake * 2.2);
-        else if (vSurf > 2.5) totalEmissiveRadiance += vColor * (0.15 + uNight * 2.6);`);
+        if (vSurf > 3.5) totalEmissiveRadiance += vec3(1.0, 0.05, 0.03) * (max(uNight, step(1.5, vBrake)) * 0.7 + mod(vBrake, 2.0) * 2.2);
+        else if (vSurf > 2.5) totalEmissiveRadiance += vColor * (0.15 + (vBrake > 1.5 ? 3.2 : uNight * 2.6));`);
   };
   return m;
 }
@@ -227,7 +227,7 @@ export class Fleet {
     scene.add(this.beams);
   }
 
-  update(dt: number, x: number, z: number, range: number, lod: number, groundY: (x: number, z: number) => number, playerSpeed: number): void {
+  update(dt: number, x: number, z: number, range: number, lod: number, groundY: (x: number, z: number) => number, playerSpeed: number, playerLights: boolean): void {
     const body = new THREE.Matrix4(), part = new THREE.Matrix4(), e = new THREE.Euler(0, 0, 0, 'YXZ'), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const nn = KINDS.map(() => 0), nf = KINDS.map(() => 0);
     let w = 0, b = 0;
@@ -241,8 +241,8 @@ export class Fleet {
       body.compose(v.set(c.x, p.y, c.z), q.setFromEuler(e.set(p.pitch, c.h, p.roll)), one);
       im.setMatrixAt(k, body);
       im.setColorAt(k, this.tint[i]);
-      (im.geometry.getAttribute('brake') as THREE.InstancedBufferAttribute).setX(k, c.ai !== 'parked' && c.brake ? 1 : 0);
-      if (c.ai !== 'parked' && night.value > 0.02) {
+      (im.geometry.getAttribute('brake') as THREE.InstancedBufferAttribute).setX(k, (c.ai !== 'parked' && c.brake ? 1 : 0) + (c.ai === 'player' && playerLights ? 2 : 0));
+      if (c.ai === 'player' ? playerLights : c.ai !== 'parked' && night.value > 0.02) {
         part.makeTranslation(Math.sin(c.h) * (s.len / 2 + 6), 0.03, Math.cos(c.h) * (s.len / 2 + 6));
         body.compose(v.set(c.x, p.y, c.z), q.setFromEuler(e.set(0, c.h, 0)), one);
         this.beams.setMatrixAt(b++, part.multiply(body));
@@ -268,6 +268,6 @@ export class Fleet {
     this.far.forEach((im, k) => done(im, nf[k]));
     done(this.wheels, w);
     done(this.beams, b);
-    this.beamMat.opacity = night.value * 0.3;
+    this.beamMat.opacity = 0.04 + night.value * 0.26;
   }
 }
